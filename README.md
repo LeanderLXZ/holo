@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/LeanderLXZ/holo/releases"><img src="https://img.shields.io/badge/version-v1.19.0-blue" alt="Version"></a>
+  <a href="https://github.com/LeanderLXZ/holo/releases"><img src="https://img.shields.io/badge/version-v1.20.0-blue" alt="Version"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin-7857ED" alt="Claude Code Plugin">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/LeanderLXZ/holo?color=blue" alt="License: MIT"></a>
 </p>
@@ -190,7 +190,7 @@ entry lives in its source file under [commands/](commands/) or
 | Skill | Purpose |
 |---|---|
 | [`/post-check`](skills/post-check/SKILL.md) | Re-validate the last `/go` against its PRE log. |
-| [`/full-review`](skills/full-review/SKILL.md) | Whole-repo alignment audit (multi-agent). |
+| [`/full-review`](skills/full-review/SKILL.md) | Whole-repo alignment audit. |
 | [`/check-review`](skills/check-review/SKILL.md) | Re-validate a stored review report against current state. |
 | [`/fix`](skills/fix/SKILL.md) | Triage findings from `/post-check` / `/full-review` / `/check-review` into fix / todo / skip buckets; delegate fixes to `/go` or `/do`. |
 
@@ -293,18 +293,18 @@ bodies, ready to fill in.
 
 | Section | Used by | Purpose |
 |---|---|---|
-| `## Background processes` | `/commit`, `/go`, `/monitor`, `/branch-inventory` | pgrep patterns + artifact / log paths so skills detect in-flight long-running jobs on this branch / worktree. |
-| `## Protected branch prefixes` | `/commit`, `/go`, `/forward`, `/branch-inventory` | Branch-name prefixes that must not be auto-forwarded or auto-merged. |
-| `## Main branch policy` | `/commit`, `/go`, `/branch-inventory` | Main branch name + invariants on what may live there. |
-| `## Do-not-commit paths` | `/commit`, `/go` | Project-specific paths that must never be committed, on top of `.gitignore`. |
-| `## Source directories` | `/full-review`, `/post-check` | Directories holding code — scope for review scans. |
+| `## Background processes` | `/go`, `/forward`, `/monitor`, `/branch-inventory` | pgrep patterns + artifact / log paths so skills detect in-flight long-running jobs on this branch / worktree. |
+| `## Protected branch prefixes` | `/do`, `/forward`, `/branch-inventory` | Branch-name prefixes that must not be auto-forwarded or auto-merged. |
+| `## Main branch policy` | `/branch-inventory` | Main branch name + invariants on what may live there. |
+| `## Do-not-commit paths` | `/commit`, `/go`, `/do` | Project-specific paths that must never be committed, on top of `.gitignore`. |
+| `## Source directories` | `/full-review` | Directories holding code — scope for review scans. |
 | `## Data contract directories` | `/full-review`, `/post-check`, `/go` | Schema / Protobuf / OpenAPI / Pydantic / SQL DDL directories — scope for contract validation. |
 | `## Example artifact directories` | `/full-review`, `/post-check` | Sample-output / fixture directories — scope for example-vs-spec scans. |
 | `## Core component keywords` | `/full-review` | Architectural keywords used in component-alignment audits. |
-| `## Sensitive content placeholder rules` | `/go`, `/post-check` | Real-world content that must be replaced by structural placeholders in written artifacts. |
+| `## Sensitive content placeholder rules` | `/go`, `/post-check`, `/do` | Real-world content that must be replaced by structural placeholders in written artifacts. |
 | `## Timezone` | every skill that writes a timestamp | Command template producing `YYYY-MM-DD_HHMMSS`. The section body documents a system-tz `date` fallback (declared once so skills do not encode bespoke try/except). |
 | `## Language` | every skill that writes output or asks the user a question | Two independent axes: `content_language` (disk-bound output) and `conversation_language` (AI ↔ user turns). |
-| `## Activity sources` | `/recent-activity`, `/todo-add`, `/go`, `/post-check`, `/full-review`, `/check-review`, `/run-prompt` | Paths + filename patterns + per-entry field names for change logs / todo list / archived todo / review reports / prompt sources. |
+| `## Activity sources` | `/recent-activity`, `/todo-add`, `/go`, `/do`, `/post-check`, `/full-review`, `/check-review`, `/fix`, `/compress-ai-context`, `/run-prompt` | Paths + filename patterns + per-entry field names for change logs / todo list / archived todo / review reports / prompt sources. |
 
 Each section's body in the generated `skills_config.md` carries inline
 documentation of the contract for that section — including the

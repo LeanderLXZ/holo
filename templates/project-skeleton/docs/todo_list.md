@@ -11,9 +11,9 @@
 > whoever edits an entry's body **immediately after** any add / edit /
 > segment-move / completion / abandonment in the body sections below.
 > See `## File guide → Index maintenance` for refresh rules. The
-> `/todo` skill (if used) does NOT parse the body — it reads only this
+> `/todo-check` skill (if used) does NOT parse the body — it reads only this
 > Index, so this section MUST stay in sync with the body; drift here
-> means `/todo` gives the wrong answer.
+> means `/todo-check` gives the wrong answer.
 <!-- holo:section end -->
 
 ### 🟢 In Progress (0)
@@ -159,7 +159,7 @@ slim format). Refresh the Index.
 
 The top-of-file `## Index (auto-generated; do not hand-edit)` section
 caches the three sub-tables. **Refresh after any add / edit /
-segment-move / completion / abandonment in the body.** The `/todo`
+segment-move / completion / abandonment in the body.** The `/todo-check`
 skill reads only this section.
 
 **Triggers** for refresh — any of:
@@ -246,7 +246,7 @@ detail until "what + why" remains.
 
 ### When to read
 
-- User asks about pending work / what's next → `/todo` skill (reads
+- User asks about pending work / what's next → `/todo-check` skill (reads
   only the Index).
 - Before starting any change, **read once** to avoid duplicate
   planning.

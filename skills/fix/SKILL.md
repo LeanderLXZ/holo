@@ -3,251 +3,170 @@ name: fix
 description: Triage findings from /post-check / /full-review / /check-review into fix / todo / skip, then delegate fixes to /go or /do. Triggers: fix / fix it / triage findings / handle the review findings / /fix.
 ---
 
-> **Language**: per `ai_context/skills_config.md §Language` — disk-bound output (logs / docs / commit messages / code comments / files written / fix brief composed for the delegated `/go` / `/do` discussion context) uses `content_language`; user-facing surface (chat prose / `AskUserQuestion` prompts and option labels / progress-tool entry `content` / status lines / strategy declarations / per-finding summary table rendered in chat) uses `conversation_language`. Code identifiers, file paths, field names, frontmatter keys, and structural prefixes (`Step N:`, `H1`, `M1`, `L1`, `OQ1`, `REVIEWED-PASS`, etc.) stay English regardless.
+> **Language**: per `ai_context/skills_config.md §Language`.
+>
+> | Surface | Axis |
+> |---|---|
+> | disk-bound output — the fix brief (it becomes the discussion baseline of the delegated `/go` PRE log or `/do` run) | `content_language` |
+> | user-facing — chat prose, `<ask tool>` prompts + labels, progress entries, the source / recommendation lines, the summary table, the wrap-up line | `conversation_language` |
+> | code identifiers, file paths, field names, frontmatter keys, structural prefixes (`Step N:` / `H1` / `M1` / `L1` / `OQ1` / `REVIEWED-*`), quoted tool stdout/stderr | stay English |
+>
+> The axis values are re-stated where output is produced: **Step 0** (anchor line) and **Step 5** (wrap-up line, then fix brief).
 
 # /fix — post-audit triage handoff
 
-Triage findings from the most recent review surface — `/post-check`, `/full-review`, or `/check-review` — into three buckets (fix / todo / skip) and delegate the fix bucket to `/go` or `/do`. `/fix` does not modify code on its own; every landing is delegated. The discipline baked into this skill is that AI's recommended disposition is **only a starting position** — the user always picks (Auto = "accept all recommendations as a single bulk action"; Item-by-item = "decide per finding"). Open Questions (OQ) share the same 3-option schema with H/M/L findings.
+Triage the findings of the most recent review — `/post-check`, `/full-review` or `/check-review` — into three buckets (**fix / todo / skip**) and delegate the fix bucket to `/go` or `/do`. `$ARGUMENTS`, if present, selects the review (a slug or a model keyword).
 
-**Discipline (anti-over-engineering, applies to both Auto and Item-by-item modes)** — before delegating, the fix brief handed to `/go` / `/do` always carries this paragraph verbatim:
+The reviewer's recommended disposition is only a starting position; the user always picks. **Auto** accepts all recommendations as one bulk action; **Item-by-item** decides per finding. Open Questions (`OQ`) are triaged alongside `H` / `M` / `L` findings with their own wording (adopt / defer / skip).
 
-> Anti-over-engineering reminder: post-review fixes — minimal patches only. No opportunistic refactor / "while I'm here" cleanup / new abstractions / new tests / new flags. If a 3-line edit solves it, do not extract helpers. Reviewers picked these findings precisely because they are worth fixing on their own — do not bundle adjacent rewrites unless the reviewer flagged them.
+**Boundaries.**
 
-This reminder propagates the discipline of `/do` Step 1.0 (Dilution Self-Check) and `/go`'s no-opportunistic-edit discipline into the delegated round.
+- `/fix` changes no code and writes nothing to disk: every landing is delegated to `/go` or `/do` through the fix brief.
+- It never writes `docs/todo_list.md` itself: todo registration goes through `/todo-add`, which owns the entry format, the update-versus-create match and the Index refresh.
+- It never runs `/post-check` after the fixes: re-verification is the user's call.
+- It does not re-render the review report; the source skill already printed it.
+- No commit, no push.
 
-## Progress reporting
+## Progress
 
-> **Language**: progress-tool entries (`content` field) are user-facing — write them in `conversation_language` per `ai_context/skills_config.md §Language`. The `Step N:` prefix stays English (structural label); subtitle text after the colon translates to `conversation_language`.
+Track the steps so the run cannot lose its place:
 
-The flow below is split into `## Step 0:` ~ `## Step 5:`.
+- **Runtime has a structured progress tool** (Claude Code `TodoWrite` / Task tools, Codex `update_plan`) → register Step 0 ~ Step 5 before starting (`Step N: <title>`, all `pending`; Step 4 is one entry — 4a and 4b are alternative branches); on entering a step mark it `in_progress` and the previous one `completed`; close the last one at the end. Entries are user-facing → `conversation_language` (`Step N:` stays English). Do not also print progress lines in chat.
+- **No such tool** → print one line `Step N: <title>` in `conversation_language` on entering each step. No checkbox block.
+- A skipped step is never silent: print `Step N skipped (reason: …)`.
 
-**Before entering Step 0**: call **<progress tool>** to pre-register Step 0 ~ Step 5 (**one entry per parent Step**, `content` as `Step N: <sub-section title>`, all `status` = `pending`). Step 4 registers as a single entry `Step 4: triage dispatch (Auto or Item-by-item)` — 4a / 4b are mutually exclusive runtime branches, not separate entries; the chosen branch flips Step 4 `in_progress` then `completed`. This is a hard requirement — **do not proceed without calling <progress tool>**.
+**<ask tool>**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes → list questions + options in the response and let the user answer in one pass (still 4 per batch).
 
-On entering each step: call **<progress tool>** to flip the current step to `in_progress` (in the same call, mark the previous step `completed`), then do the actual work. **Do not skip the call when crossing steps.** Progress is shown directly through the <progress tool> UI; **do not print progress lines like `[/fix] Step N: ...` in the conversation**.
-
-Skipping a step: call **<progress tool>** to mark the corresponding entry `completed` directly, and print one line in the conversation `Step N skipped (reason: …)` — the "reason" is information the UI lacks, so keep this line; do not silently skip.
-
-Final step done: call **<progress tool>** to mark the last entry `completed`.
-
-**<progress tool> resolution**: Claude → `TodoWrite` (rendered as "Update Todos"); Codex → `update_plan`; other runtimes (no structured progress tool, e.g. Copilot agent mode) → maintain a markdown checkbox list in the response text as step state, rewriting the whole block before each state change. Semantic alignment: pre-register + flip state + mark complete.
-
-**<ask tool> resolution**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes (no structured ask tool, e.g. Codex / Copilot agent mode) → enumerate questions + options per question in the response text and let the user answer in one pass (still max 4 per batch, batch beyond).
-
-**<skill tool> resolution**: Claude → `Skill` (handoff to the named skill with `$ARGUMENTS` as the args field); other runtimes — print "User: please run `/go <slug>` next" (or `/do <slug>` / `/todo-add`) and let the user invoke manually. Semantic alignment: `/fix` writes the fix brief into conversation context first, then triggers the next skill so the receiving skill reads the brief as the discussion baseline.
+**<skill tool>**: Claude → `Skill` (target skill + args); other runtimes → print "User: please run `/go <slug>` next" (or `/do <slug>` / `/todo-add <segment>`) and let the user invoke it. Whatever the receiving skill needs is written into the conversation first, because it reads the conversation as its baseline.
 
 ## Step 0: Load skills config
 
-`Read` `ai_context/skills_config.md`.
+Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-- File missing / any section header missing → fail loudly: print the missing items + prompt to complete per plugin template, stop
-- Section content `(none)` or empty → skip the related steps for that section (treat as N/A in this project)
-- Section lists concrete paths but the path does not exist → fail loudly: report the section drifting to a nonexistent path, stop and wait for the user to fix
+This skill uses: `## Activity sources.Change logs.Path` + `Filename time pattern` and `## Activity sources.Review reports.Path` + `Filename pattern` (Step 1 source lookup).
 
-Subsequent steps referencing "skills_config.md `## XX`" use this config. This skill uses:
-`## Language` (L1 + L3 directives throughout — already loaded via the file header read),
-`## Activity sources.Change logs.Path` + `Filename time pattern` (Step 1 disk fallback for `REVIEWED-*` change-log entries),
-`## Activity sources.Review reports.Path` + `Filename pattern` (Step 1 disk fallback for `/full-review` outputs).
-
-After reading, print one line **Language-axes anchor**: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)`. Both axis values are echoed **verbatim** from the §Language section; the bracketed source path stays English; the natural-language prefix translates to `conversation_language` (rendered in the project's chosen language). This is a deliberate high-salience anchor planted before Steps 1–5 accumulate context.
+Then print one line in `conversation_language`: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)` — values verbatim; plants the axes in your own output before Steps 1–5 pile up context.
 
 ## Step 1: Locate findings source
 
-Resolution rule (three-tier; first non-empty wins):
+Three tiers; the first that resolves wins.
 
-1. **`$ARGUMENTS` slug / keyword match.** Treat `$ARGUMENTS` as either a slug or a model keyword:
-   - Match against `<change_logs_path>/*.md` filenames (path per `skills_config.md ## Activity sources.Change logs`) — pick the most recent file whose filename contains the slug, then check it has a `## Review conclusion` writeback from `/post-check` (else reject)
-   - Match against `<review_reports_path>/*.md` filenames (path per `skills_config.md ## Activity sources.Review reports`) — pick the most recent file whose filename contains the slug or model keyword (`claude` / `opus` / `sonnet` / `codex` / `gpt` follow the same alias rules as `/check-review` Step 0 / `## Activity sources.Review reports`)
-   - Match against an in-session `/check-review` re-check output (no disk artifact; identified by the `Source Report:` line in the rendered output) — `$ARGUMENTS` slug treated as a substring against that source-report path
-   - No match → fail loud listing the existing slugs / model entries under the two paths
-2. **Most recent review surface in current session.** Scan the conversation context (most recent first) for any of these markers, take the most recent:
-   - `/post-check` Step 6 output — identified by the `## Scope` / `## Track 1` / `## Track 2` heading sequence + the Step 5 writeback `LOG: <path>` echo printed in the same conversation
-   - `/full-review` rendered output — identified by the `## Findings` / `## Alignment Summary` / `## Residual Risks` / `## Open Questions / Ambiguities` / `## Recommendations` heading sequence + the archive path echo
-   - `/check-review` Step 4 output — identified by the `Source Report:` / `Per-Finding Review:` / `Proposed Execution Plan` heading sequence
-3. **Disk fallback.** No in-session review surface found:
-   - `ls -1t <change_logs_path>/*.md` and pick the most recent file that has a `## Review conclusion` section (search the body)
-   - `ls -1t <review_reports_path>/*.md` and pick the most recent
-   - Pick whichever has the newer mtime
-4. **None.** No tier resolves → **fail loud**: print "no recent `/post-check` / `/full-review` / `/check-review` output found in this session or on disk; run one of those skills first, then `/fix`." and **stop the skill**.
+1. **`$ARGUMENTS`** — a slug or a model keyword. Candidates:
+   - a change log under `## Activity sources.Change logs.Path` whose filename contains the slug — it must carry a `## Review conclusion` writeback from `/post-check`, else it is not a candidate;
+   - a review report under `## Activity sources.Review reports.Path` whose filename contains the slug or matches the model keyword (`claude` / `opus` / `sonnet` / `haiku` / `codex` / `gpt` follow `/check-review`'s model-alias rules);
+   - an in-session `/check-review` output whose `Source Report` path contains the slug.
 
-After resolving, parse the source body and build the **findings table** in memory — one row per finding with these columns:
+   Several candidates → the most recent. None → stop and list the slugs / model entries that exist under the two paths.
+2. **Most recent review in this session** — scan the conversation, newest first, for:
+   - a `/post-check` report: the `## Scope` → `## Track 1` → `## Track 2` heading sequence (its Scope section names the log path);
+   - a `/full-review` report: the `## Findings` → `## Alignment Summary` → `## Residual Risks` → `## Open Questions / Ambiguities` → `## Recommendations` sequence (its closing `Report:` line names the archived file);
+   - a `/check-review` output: the `Source Report` → `Per-Finding Review` → `Proposed Execution Plan` sections.
+3. **Disk** — by modification time (`ls -1t`), not filename timestamp (a change log's filename dates the start of its `/go`, not the review): the most recent change log that contains a `## Review conclusion` section and the most recent review report; take whichever has the newer mtime.
 
-- **ID**: stable from the source (`H1`, `M2`, `L3`, `OQ1`, …). Renumber only if the source has no IDs (backfill in source order, note in the conversation "IDs backfilled this round"); never rename IDs that the source already issued
-- **Severity bucket**: `High` / `Medium` / `Low` / `OQ` (Open Question)
-- **File:line**: the evidence anchor cited by the finding (or `(no file anchor)` if the finding is repo-wide)
-- **Description**: 1-sentence summary trimmed from the source
-- **AI-recommended disposition** + **token set**: derived from the **set** of disposition tokens the source's "Recommendations" entry contains (`/post-check` Step 6 §Recommendations, `/full-review` Output §Recommendations, `/check-review` Step 4 §Recommendations). Apply this alias map to identify tokens in the prose (the three upstream review skills emit non-uniform tokens; normalize them here):
-  - `fix` ← `fix`
-  - `todo` ← `todo` / `leave as todo` / `leave todo` / `park todo` / `park as todo` / `defer to todo` / `defer` (OQ surface wording)
-  - `skip` ← `skip` / `skip — <reason>`
-  - `adopt` (OQ-only) ← treated as `fix` for bucket-routing purposes (adopted OQ-answer joins the fix delegation brief; see Step 4b.1 for OQ-surface wording)
-  
-  Collect every recognized token in the entry's prose (deduped, preserving prose-order) → call it the **token set**. Pure token-count detection: separator words (`or` / `/` / `;` / `,`) do not change the count. Then categorize the disposition:
-  - `|set| == 0` (no token recognized, or source has no Recommendations section / entry for this ID) → `unknown`
-  - `|set| == 1` → that single token (`fix` / `todo` / `skip` / `adopt`)
-  - `|set| >= 2 ∧ skip ∈ set` → `silent_skip` (Auto resolves to skip without asking — see Step 4a.1)
-  - `|set| >= 2 ∧ skip ∉ set ∧ todo ∈ set` → `silent_skip_todo_eligible` (Auto resolves to skip; Step 5 wrap-up surfaces the ID so the user can re-register as todo via Item-by-item if wanted)
-  - `|set| >= 2 ∧ skip ∉ set ∧ todo ∉ set` → `needs_input` (Auto asks the user mid-flight at Step 4a.0; the preserved token set drives the option-order rule there)
-  
-  Retain the token set on the row even for single-token findings, so Step 4a.0's option-order rule (AI's offered tokens first by internal precedence `fix → todo → skip`, then fill the missing third) can reference it. `silent_skip` and `silent_skip_todo_eligible` are NOT asked at Step 4a.0 — they are dropped by the Step 4a.1 filter without user input
+Nothing resolves → print "no recent `/post-check` / `/full-review` / `/check-review` output found in this session or on disk; run one of those skills first, then `/fix`." and **stop**. Findings are never guessed from commit messages or other text.
 
-After resolving, **fail-fast on three empty conditions**:
+A `/post-check` writeback in a change log holds counts only (several `## Review conclusion` blocks → the last one is current) — the findings themselves are in the report `/post-check` printed. When a change log is the source, read the findings from that report in this session; if the counts are non-zero and the report is not in the conversation, say so and stop (re-running `/post-check <slug>` regenerates it).
 
-- **No findings at all** (h+m+l+oq == 0, e.g. a `REVIEWED-PASS` log) → print `Selected findings source: <path>; no findings to triage. /fix exited.` and stop
-- **`$ARGUMENTS` resolved via tier 1 but in-session has a more recent review** → print one extra transparency line: `Note: tier-1 ($ARGUMENTS) selected; in-session <type> at <path> would have been picked otherwise.`
-- (other empty cases are caught downstream at Step 4)
+**Build the findings table** (in memory), one row per numbered finding, in source order — the unnumbered "other Low" summary sentence of a `/post-check` or `/full-review` report is not an entry:
 
-Print one summary line:
+- **ID** — the source's own (`H1`, `M2`, `L3`, `OQ1`, …), never renamed. Only when the source has no IDs, number in source order and say "IDs backfilled this round".
+- **Severity** — `High` / `Medium` / `Low` / `OQ`.
+- **File:line** — the finding's evidence anchor, or `(no file anchor)` when it is repo-wide.
+- **Description** — one sentence trimmed from the source.
+- **Recommendation** — read from the source's `Recommendations` entry for this ID, per the rule below. Keep what the entry literally offered; the asks quote it.
 
-`Selected findings source: <path or "in-session /post-check">; H={h} M={m} L={l} OQ={oq}; recommendations: fix={f} todo={t} skip={s} auto-skipped-by-multi={n} (todo-eligible={k}) unknown={u} needs_input={ni}; gaps={u+ni}`
+### Reading a recommendation
 
-where `n = count(silent_skip) + count(silent_skip_todo_eligible)`, `k = count(silent_skip_todo_eligible)` (subset of `n`), and `gaps = u + ni` — findings that will trigger a mid-Auto targeted ask at Step 4a.0 if Auto is picked.
+The review skills write one entry per ID: `recommend fix / todo / skip` for a finding; for an Open Question `recommend adopt <answer> / defer / skip` (`/full-review`, `/check-review`) or candidate answers without a disposition word (`/post-check`). Read each entry for what it says — reports archived before this wording was unified say "leave as todo" or "park todo", which is `todo`. Each row resolves to one of:
 
-If `gaps > 0`, append one extra line: `Note: {gaps} findings need your input mid-Auto (Step 4a.0 will ask in batches of ≤ 4); Auto still proceeds for the rest.`
+- **fix** (OQ: **adopt**) — the entry recommends exactly that.
+- **todo** (OQ: **defer**) or **skip** — the entry recommends it; or the entry names several dispositions and `skip` or `todo` is among them ("fix or todo", "fix / skip"). The non-fix one wins — `skip` when present, otherwise `todo` — because a reviewer in two minds is not a mandate to change code.
+- **needs your input** — no usable recommendation: no entry for this ID, no disposition word in it (every `/post-check` Open Question — candidates only, the user decides), or several offered with neither `skip` nor `todo` among them.
+
+**After the table is built**:
+
+- No findings at all (e.g. a `REVIEWED-PASS` log) → print `Selected findings source: <path>; no findings to triage. /fix exited.` and stop.
+- Print `Selected findings source: <path or "in-session /post-check">; H={h} M={m} L={l} OQ={oq}; recommendations: <counts>`, where `<counts>` = `fix={f} todo={t} skip={s} (of todo + skip: {n} also named fix, {k} of them todo) needs-your-input={g}` — `{n}` are the rows a several-disposition entry resolved away from fix, which Auto will leave alone.
+- Tier 1 selected a source while the session holds a more recent review → add `Note: $ARGUMENTS selected this source; in-session <type> at <path> would have been picked otherwise.`
 
 ## Step 2: Recommend `/go` vs `/do`
 
-Compute the AI's recommendation per `/do`'s envelope rules (single source of truth: see `skills/do/SKILL.md` Step 1.1):
+Apply `/do`'s envelope (owner: `/do` Step 1.1) to the rows recommended `fix` / `adopt`:
 
-- **≥ 6 distinct files implicated by the fix-recommended subset** (count the unique `File:line` anchors of every finding whose AI-recommended disposition is `fix`, plus any cross-file file the finding's description explicitly names) → recommend `/go`
-- **Any fix-recommended finding's anchor lives under `docs/` or `ai_context/`** (and the discussion target is that file — not opportunistic) → recommend `/go`
-- **Otherwise** → recommend `/do`
+- **≥ 6 distinct files** implicated — the unique `File:line` anchors plus any other file a finding's description explicitly names → `/go`.
+- **Any anchor under `docs/` or `ai_context/`** where that file is the target of the fix → `/go`.
+- Otherwise → `/do`.
 
-Print one line:
-
-`Recommended: /go (or /do). Rationale: <one sentence — e.g. "fix subset touches 7 files across skills/ + docs/", or "fix subset is 3 files inside skills/ only, no docs/ai_context spillover">.`
-
-Cache the recommendation as `<RECOMMENDED>` (and the other as `<OTHER>`) for Step 3 / Step 4.
+Print `Recommended: /go (or /do). Rationale: <one sentence — e.g. "fix subset touches 7 files across skills/ + docs/">`. Call the result `<RECOMMENDED>` and the other one `<OTHER>`.
 
 ## Step 3: Top-level mode dispatch (Auto / Item-by-item / Exit)
 
-Call **<ask tool>** with one question. The 4-option ask is shown unconditionally — ambiguity (`gaps > 0`) is handled inside Step 4a at sub-step 4a.0, not gated here.
+**<ask tool>**, one question, always with all four options — rows that need input are handled inside Auto (4a.0), not by changing this ask:
 
-Question: `${h+m+l+oq} findings selected (fix={f} todo={t} skip={s} auto-skipped-by-multi={n} (todo-eligible={k}) gaps={gaps}); recommended landing path: /<RECOMMENDED>. Choose how to proceed.`
+`{N} findings (<counts>); recommended landing path: /<RECOMMENDED>. Choose how to proceed.` When `g > 0`, add that Auto will ask about those `{g}` findings and stay Auto for the rest.
 
-When `gaps > 0`, append to the question body: `Note: Auto will ask {gaps} per-finding questions mid-flight at Step 4a.0 (batched ≤ 4); the rest stays Auto.`
+1. **Auto — apply the recommendations via `/<RECOMMENDED>` (recommended)** — only findings recommended `fix` / `adopt` are delegated; `todo` and `skip` recommendations are both left alone (Auto registers no todo). → Step 4a.
+2. **Auto — apply the recommendations via `/<OTHER>`** — the same, delegating to `/<OTHER>` instead. → Step 4a.
+3. **Item-by-item — decide each finding (and each OQ) myself** — every row is asked, whatever its recommendation. → Step 4b.
+4. **Exit — drop the triage** — print `/fix exited; no actions taken` and stop: no delegation, no `/todo-add`.
 
-Options (exactly four, recommended option first):
+## Per-finding ask (used by 4a.0 and 4b.1)
 
-1. **Auto — apply AI recommendations via `/<RECOMMENDED>` (recommended)** — multi-disposition findings containing `skip` or `todo` silently resolve to skip (todo-eligible IDs reported at Step 5); gap findings (`unknown` / `needs_input`) get a per-finding ask at Step 4a.0 batched ≤ 4 per call; only fix-resolved findings reach `/<RECOMMENDED>`; "todo" and "skip" single-token recommendations both drop (no automatic `/todo-add` in Auto mode); fix brief carries the source review path + selected IDs + anti-over-engineering reminder; proceed to Step 4a
-2. **Auto — apply AI recommendations via `/<OTHER>`** — same dispatch logic but delegates to `/<OTHER>` instead (user overrides AI's `/go` vs `/do` recommendation); proceed to Step 4a
-3. **Item-by-item — decide each finding (and each OQ) myself** — proceed to Step 4b (ignores the silent-skip / gap categorization; every finding gets asked)
-4. **Exit — drop the triage** — abort the skill, no delegation, no `/todo-add`; print `/fix exited; no actions taken` and stop
+One question per row, exactly three options; up to 4 rows per `<ask tool>` call, `H` / `M` / `L` and `OQ` rows mixed freely in source order.
 
-## Disposition schema (shared by Step 4a.0 + Step 4b.1)
+**H / M / L** — `<ID> (<file:line>): <description>. <what the reviewer said>. Choose disposition.`
 
-Both Step 4a.0 (gap resolution) and Step 4b.1 (item-by-item) ask per-finding with **exactly three options, AI-recommended option first**. The options + order rule are defined once here; each sub-step supplies only its own `<disposition-clause>` / `<suggestion-clause>` wording (below).
+1. **Fix** — include in this round's delegated landing
+2. **Add todo** — register through `/todo-add` (a Next entry) instead of fixing now
+3. **Skip** — neither fix nor register
 
-**H/M/L findings** — `<ID> (<file:line>): <description>. <disposition-clause>. Choose disposition.`
-1. **Fix** — include in this round's delegated landing (the chosen `/go` / `/do` path)
-2. **Add todo** — register as a `/todo-add` Next entry instead of fixing this round
-3. **Skip** — do not fix, do not register
+**OQ** — `<OQ ID>: <question>. <what the reviewer said>. Choose disposition.`
 
-**Open Questions (OQ)** — same 3-bucket schema, OQ surface — `<OQ ID>: <question text>. <suggestion-clause>. Choose disposition.`
-1. **Adopt** — accept AI's suggested answer and fold into this round's fix delegation
-2. **Defer to todo** — register the open question as a `/todo-add` Discussing entry for later
-3. **Skip** — do not act on this OQ this round
+1. **Adopt** — accept the suggested answer (when several were offered, the user says which) and fold it into this round's fix delegation
+2. **Defer to todo** — register the question through `/todo-add` (a Discussing entry)
+3. **Skip** — do not act on it this round
 
-**Option order**: single-token disposition → recommended first, then the rest in `fix → todo → skip` (H/M/L) / `adopt → defer → skip` (OQ); multi-token → AI's offered tokens first by that precedence, then fill the missing one; `unknown` → fixed precedence. A batch may mix H/M/L + OQ — do not split by severity.
+`<what the reviewer said>`: `AI recommends: <disposition>` (OQ: `AI suggests: "<answer>"`, also for a single candidate without a disposition word) for a single recommendation; `AI offered: <a> / <b>` when the entry named several; `AI recommendation: (none — pick yourself)` when there is none — never print a recommendation "unknown". **Option order**: what the reviewer recommended or offered comes first, the remaining options follow in fix → todo → skip (adopt → defer → skip) order.
 
-## Step 4a: Auto path (recommended option / other option)
+## Step 4a: Auto path
 
-> **Language**: disk-bound — the fix brief composed at 4a.1 is disk-bound from the moment of composition (it becomes the discussion context for the delegated `/go` PRE log or `/do` discussion). Write the brief in `content_language` per `ai_context/skills_config.md §Language`. The user-facing wrapper prose around the brief (the "I will hand off the following brief to /go" lead-in line and the `Skill` invocation confirmation) translates to `conversation_language`; the brief content itself stays in `content_language`. Code identifiers, file paths, IDs stay English regardless.
+**4a.0 — Ask about the rows that need input.** None → go to 4a.1. Otherwise put only those rows through the per-finding ask, and tell the user in the question that in Auto a "todo" / "defer" pick is not registered. Merge the picks back into the table; everything else stays Auto. One unclear finding is never a reason to fall back to Item-by-item for the whole round.
 
-### 4a.0 Resolve gaps (mid-Auto user input)
+**4a.1 — Filter.** Keep the rows whose disposition is now `fix` / `adopt`; drop the rest without `/todo-add` — Auto means "accept the recommendations", and registering todos is an explicit choice made in Item-by-item.
 
-Count `gaps = count(unknown) + count(needs_input)`. If `gaps == 0`, skip directly to 4a.1.
-
-If `gaps > 0`, batch per-finding `<ask tool>` calls (max 4 per call) using the **Disposition schema** above. Per-finding clause:
-- H/M/L `<disposition-clause>`: `AI offered: <token1> / <token2>` when `needs_input` (echo recognized tokens in prose order); `AI recommendation: (none — pick yourself)` when `unknown`.
-- OQ `<suggestion-clause>`: `AI offered: <candidate1> / <candidate2>` when `needs_input`; `AI suggestion: (none — pick yourself)` when `unknown`.
-
-After all batches are answered, merge user picks back into the findings table (overwrite each gap row's disposition with the chosen single token: `fix` / `todo` / `skip` for H/M/L, `adopt` / `defer` / `skip` for OQ). Then proceed to 4a.1. **Note**: gap-resolved `todo` and `defer` picks do NOT trigger `/todo-add` in Auto mode (consistent with the bulk-accept design — Auto only delegates the `fix` / `adopt` subset; "todo" picks land as dropped with the rest). If the user wants those gap-picks registered as todos, they re-run `/fix` Item-by-item.
-
-### 4a.1 Filter + compose fix brief
-
-Filter the findings table to keep only rows whose final disposition is `fix` or `adopt`. Drop everything else, including `silent_skip` / `silent_skip_todo_eligible` rows and any gap rows the user picked `todo` / `skip` / `defer` for (no `/todo-add` calls — Auto mode is "accept the recommendations, period").
-
-If the filtered set is **empty** (AI recommended only `todo` / `skip` / `silent_skip` / `silent_skip_todo_eligible` across the board, and the 4a.0 gap-ask didn't promote any to `fix` / `adopt`): print one line `Auto mode found no findings recommended for fix; nothing to delegate. Dropped: {t} todo + {s} skip + {n} auto-skipped-by-multi (of which todo-eligible={k}) + {gaps_resolved_non_fix} gap-resolved-to-todo-or-skip from this round. To register the "todo" recommendations explicitly, re-run /fix in Item-by-item mode.` Then, if `k > 0`, print one additional reminder line: `Note: {k} findings auto-skipped because AI's multi-option included \`todo\`; rerun /fix Item-by-item if you want them registered as todos: <ID list>.` Then **stop the skill** (mark Step 4: completed).
-
-Otherwise, compose the **fix brief** and write it into the conversation as a fenced code block:
-
-```
-Source review: <resolved source path> (Type: <GO|review_report|check-review-output>, status: <REVIEWED-PASS|REVIEWED-PARTIAL|REVIEWED-FAIL|n/a>)
-Findings selected for fix: <comma-separated ID list, e.g. H1, H3, M2>
-OQ resolutions (if any): <OQ1 resolved as "<AI's recommended answer>" | none>
-
-Anti-over-engineering reminder: post-review fixes — minimal patches only. No opportunistic refactor / "while I'm here" cleanup / new abstractions / new tests / new flags. If a 3-line edit solves it, do not extract helpers. Reviewers picked these findings precisely because they are worth fixing on their own — do not bundle adjacent rewrites unless the reviewer flagged them.
-
-Per-finding detail:
-- H1 (<file:line>): <description trimmed from source>
-- H3 (<file:line>): <description>
-- M2 (<file:line>): <description>
-- OQ1 (<file:line>): <description> — resolution: <answer>
-```
-
-Then invoke **<skill tool>** with the chosen target:
-
-- Target = `<RECOMMENDED>` or `<OTHER>` (per Step 3 selection)
-- `$ARGUMENTS` = `fix-from-<source-type>-<source-timestamp>` (e.g. `fix-from-postcheck-2026-05-23_094517`); source-type is `postcheck` / `fullreview` / `checkreview` derived from the resolved source's filename or render type; source-timestamp is the source's filename timestamp (or current timestamp if no filename)
-
-Proceed to Step 5.
+- Nothing left → print one line: Auto found no finding recommended for fix, nothing delegated, how many were todo / skip, and — when any row resolved to `todo` / `defer` — their IDs with "re-run `/fix` Item-by-item to register them". Then stop.
+- Otherwise → Step 5, which prints the wrap-up and hands the kept rows off to the target chosen in Step 3 (`<RECOMMENDED>` or `<OTHER>`).
 
 ## Step 4b: Item-by-item path
 
-### 4b.1 Per-finding asks (batched, max 4 per call)
+**4b.1 — Ask every row** through the per-finding ask, in source order, in batches of 4 until all are answered.
 
-Iterate over the findings table in **source order** (preserving the source's H1, H2, …, M1, …, L1, …, OQ1, … sequence). For each finding, prepare one `<ask tool>` question with **exactly three options** (AI-recommended option first).
-
-Ask per-finding using the **Disposition schema** above. Per-finding clause:
-- H/M/L `<disposition-clause>`: `AI recommends: <token>` (single token); `AI offered: <t1> / <t2>` (multi-token — list in the row's prose-order); `AI recommendation: (none — pick yourself)` (`unknown` — do NOT print "AI recommends: unknown", it reads as a recommendation literally named "unknown").
-- OQ `<suggestion-clause>`: `AI suggests: "<answer>"` (single-token `adopt`); `AI offered: <c1> / <c2>` (multi); `AI suggestion: (none — pick yourself)` (`unknown`).
-
-Batch up to **4 findings per `<ask tool>` call** (the Claude `AskUserQuestion` hard limit). Repeat batches until all findings have been answered.
-
-### 4b.2 Summary table
-
-After all batches are answered, print a summary table in chat:
+**4b.2 — Summary.** Print the table, then the bucket counts:
 
 | ID | Severity | File:line | AI rec | User pick |
 |---|---|---|---|---|
 | H1 | High | path:line | fix | fix |
 | H2 | High | path:line | fix | todo |
-| ... | ... | ... | ... | ... |
-
-Below the table, print bucket counts:
 
 `Fix bucket: N findings. Todo bucket: M findings. Skip bucket: K findings.`
 
-### 4b.3 Branch on bucket emptiness
+**4b.3 — Branch.**
 
-- **All three buckets empty** (impossible if user answered every batch — defensive guard) → print `no actions selected; exiting` and stop
-- **Only the skip bucket non-empty** → print `all findings skipped; no actions to take; exiting` and stop
-- **Fix bucket empty, todo bucket non-empty** → no `/go` / `/do` delegation; proceed to 4b.5 (todo handling) only
-- **Fix bucket non-empty** → proceed to 4b.4 (re-ask `/go` vs `/do`)
+- Fix and todo buckets both empty → Step 5 (all-skipped line) and stop.
+- Fix bucket empty, todo bucket non-empty → 4b.5; nothing is delegated.
+- Fix bucket non-empty → 4b.4.
 
-### 4b.4 Re-ask `/go` vs `/do` (fix bucket only)
+**4b.4 — `/go` or `/do` for the user's fix bucket.** Re-apply the Step 2 rule to the bucket the user actually chose (it may differ from the reviewer's subset) → `<RECOMMENDED_2>` / `<OTHER_2>`. **<ask tool>**: `Fix bucket contains N findings. Recommended landing path: /<RECOMMENDED_2>. Choose how to land.`
 
-Re-compute the recommendation per Step 2's rules, but **against the user's fix bucket** (which may differ from AI's fix subset). Cache the result as `<RECOMMENDED_2>` / `<OTHER_2>`.
+1. **Auto — land via `/<RECOMMENDED_2>` (recommended)** — the fix bucket is handed off to `/<RECOMMENDED_2>` in Step 5 (same brief format, same args as the Auto path).
+2. **Auto — land via `/<OTHER_2>`** — the same, delegating to `/<OTHER_2>`.
+3. **Exit — drop the fix bucket (and the todo bucket, if any)** — print `/fix exited; no actions taken` and stop: no delegation, no `/todo-add`.
 
-Call **<ask tool>** with one question:
+On option 1 / 2 → 4b.5 for the todo bucket (when non-empty), then Step 5, which hands the fix bucket off last.
 
-Question: `Fix bucket contains N findings. Recommended landing path: /<RECOMMENDED_2>. Choose how to land.`
+**4b.5 — Todo bucket: one `/todo-add` per item.** `/todo-add` writes its entry directly and then asks whether to commit `docs/todo_list.md`. With more than one item, say so first in one line: `/todo-add` will run {N} times in a row, each with its own commit question.
 
-Options (exactly three, recommended first):
-
-1. **Auto — land via `/<RECOMMENDED_2>` (recommended)** — compose fix brief from the fix bucket; invoke `Skill("<RECOMMENDED_2>")` with `$ARGUMENTS = fix-from-<source-type>-<source-timestamp>` (slug computed as in Step 4a)
-2. **Auto — land via `/<OTHER_2>`** — same as above but delegate to `/<OTHER_2>`
-3. **Exit — drop the fix bucket (also drop the todo bucket if any)** — abort, no delegation, no `/todo-add`; print `/fix exited; no actions taken` and stop
-
-On option 1 / 2: compose the fix brief in the same format as Step 4a (Source review / Findings selected / OQ resolutions / Anti-over-engineering reminder / Per-finding detail) and invoke `Skill(...)`. Then proceed to 4b.5 for the todo bucket.
-
-### 4b.5 Todo bucket — invoke `/todo-add` per item
-
-When the todo bucket has > 1 item, print one pre-warning line before the first invocation:
-
-`About to invoke /todo-add {N} times sequentially (one per todo-bucket finding); each invocation runs its own Step 5 preview ask — you will see {N} preview prompts in a row.`
-
-Then, for each finding in the todo bucket, **before invoking `<skill tool>`, print a fenced context block** carrying the finding's metadata (so `/todo-add` Step 2 — which reads "from the last few turns of the current session" and is instructed "do not guess, do not stitch on the user's behalf" — can grab it cleanly without re-asking the user). The fenced block format:
+`/todo-add` takes the item from the last turns of the conversation and does not guess, so before each invocation print the item as a fenced block:
 
 ```
 Todo bucket item from /fix (source review: <path>):
@@ -257,33 +176,35 @@ Todo bucket item from /fix (source review: <path>):
 - Why registered as todo: <user's reason from 4b.1 pick, or "deferred per AI recommendation">
 ```
 
-Then invoke **<skill tool>** with target = `todo-add` and `$ARGUMENTS = next` (OQs deferred to todo use `$ARGUMENTS = discuss` since they carry open decisions; H/M/L deferred to todo use `next`). The skill body of `/todo-add` will handle UPDATE-vs-CREATE semantic match per its own contract; the fenced block above becomes the canonical session-context Step 2 reads.
+Then invoke **<skill tool>** with target `todo-add` and args `next` for an `H` / `M` / `L` finding, `discuss` for a deferred OQ (it carries an open decision). If a `/todo-add` run ends without writing (it may need the user to fill a gap or choose between matching entries, and the user may abandon it), continue with the next item.
 
-> **Important**: do NOT bypass `/todo-add` and write directly to `docs/todo_list.md`. The Index refresh + UPDATE-vs-CREATE semantic match + preview-and-confirm are part of `/todo-add`'s contract; bypassing them violates `ai_context/conventions.md §Cross-File Alignment` (row: "Todo entry format — owner `templates/.../todo_list.md` File guide + consumer `/todo-add`").
+A `/todo-add` commit the user declines leaves `docs/todo_list.md` modified; a delegated `/go` then finds a dirty tree and its Step 0 asks how to handle it.
 
-If `/todo-add` for any item is cancelled by the user (per its Step 5 Cancel option), continue to the next item — do not abort `/fix`. After all todo items have been processed, proceed to Step 5.
+Then → Step 5.
 
-## Step 5: Wrap-up
+## Step 5: Wrap-up + hand-off
 
-Print one line summarising what was handed off:
+The hand-off comes last because the delegated skill's flow takes over the rest of the turn — anything queued after it (the todo bucket, this wrap-up) would be lost.
 
-- **Auto path (Step 4a)**: `✓ /fix complete — handed off to /<RECOMMENDED|OTHER> with N findings; source review: <path>. Re-verification not auto-run — invoke /post-check yourself when the delegated round finishes if you need it.`
-- **Item-by-item path with fix bucket non-empty (Step 4b.4 option 1 / 2)**: `✓ /fix complete — handed off to /<RECOMMENDED_2|OTHER_2> with N fix findings + registered M todo entries; source review: <path>. Re-verification not auto-run — invoke /post-check yourself when the delegated round finishes if you need it.`
-- **Item-by-item path with only todo bucket (Step 4b.5 only)**: `✓ /fix complete — registered M todo entries; no fix delegation; source review: <path>.`
-- **Item-by-item path with all-skip**: `✓ /fix complete — all findings skipped; no actions taken; source review: <path>.`
+> **Language**: `/todo-add` may have just written to disk. The wrap-up line is user-facing → `conversation_language`: re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language before it. The fix brief that follows is the discussion baseline of the delegated round and ends up in its log → `content_language`. IDs, paths and skill names stay English.
 
-**Auto-path todo-eligible reminder** (Auto path only — Step 4a.1 already prints this for the empty-filter case; this branch covers the non-empty fix-bucket case): if `silent_skip_todo_eligible` count `k > 0`, after the wrap-up line print one extra reminder: `Note: {k} findings auto-skipped because AI's multi-option included \`todo\`; rerun /fix Item-by-item if you want them registered as todos: <ID list>.`
+**5a — Wrap-up line.** Print one line, `✓ /fix complete — …`, stating what applies: handing off to `/<target>` with N findings; M todo entries registered; all findings skipped, no action taken; always the source review path. When something is handed off, add that re-verification is not run automatically — `/post-check` after the delegated round is the user's call. On the Auto path, when any row resolved to `todo` / `defer`, add one more line naming those IDs: not registered; re-run `/fix` Item-by-item to register them.
 
-Do not invoke `/post-check` after fixes land — the user decides whether to re-verify (typical follow-up: run the delegated `/go` / `/do`, then optionally `/post-check` again). Do not commit, do not push, do not write to disk beyond the fix brief and the delegated-skill arguments.
+**5b — Hand-off** (only when there are rows to land: the Auto rows kept in 4a.1, or the fix bucket after 4b.4 option 1 / 2). The brief is the contract with the receiving skill (`/go` cites it in its PRE "Background / Trigger"). Write it into the conversation as a fenced block, always with every part shown and with the reminder and proportion paragraphs verbatim:
 
-## Constraints
+```
+Source review: <resolved source path> (Type: <GO|review_report|check-review-output>, status: <REVIEWED-PASS|REVIEWED-PARTIAL|REVIEWED-FAIL|n/a>)
+Findings selected for fix: <comma-separated ID list, e.g. H1, H3, M2>
+OQ resolutions (if any): <OQ1 resolved as "<answer>" | none>
 
-- **No code changes by `/fix` itself**. Every landing is delegated to `/go` or `/do`; every todo registration goes through `/todo-add`; every audit re-run is the user's decision (re-invoke `/post-check` manually).
-- **Auto mode drops "todo" recommendations**. By design — Auto mode is the bulk-accept path; users who want explicit todo registration pick Item-by-item.
-- **Auto mode handles multi-disposition gracefully**. Findings whose recommendation prose contains 2+ tokens silently resolve to skip when `skip` or `todo` is present (todo-eligible IDs surfaced in Step 5 wrap-up); other gaps (`unknown` / `needs_input`) route through the mid-Auto Step 4a.0 ask, not a Step 3 fallback to Item-by-item. Never silently downgrade Auto to Item-by-item just because a single finding is ambiguous.
-- **OQ uniformity**. Open Questions share the same 3-option schema as H/M/L findings; do not split them into a separate ask round.
-- **Anti-over-engineering reminder is mandatory**. Both Auto and Item-by-item paths embed the same fixed-text reminder paragraph in the fix brief; never omit.
-- **Source-resolution failure is fail-loud**. If no review surface is found across all three tiers (arg / session / disk), stop with a hint — do not guess, do not pull findings from random commit messages.
-- **Per-finding IDs are stable**. Reuse the source's `H1` / `M1` / `L1` / `OQ1` numbering verbatim; backfill only when the source has no IDs and note it explicitly; never rename.
-- **The fix brief is the handoff contract**. The receiving `/go` reads it as its discussion baseline (its PRE-log "Background / Trigger" cites it); the brief must always carry: source review path + finding IDs + anti-over-engineering reminder + per-finding detail.
-- **No conversation-history rewriting**. `/fix` reads what the review skills already produced; do not re-render the original review report inside `/fix`'s output (that is the source skill's job and the user has it scrolled up).
+Anti-over-engineering reminder: post-review fixes — minimal patches only. No opportunistic refactor / "while I'm here" cleanup / new abstractions / new tests / new flags. If a 3-line edit solves it, do not extract helpers. Reviewers picked these findings precisely because they are worth fixing on their own — do not bundle adjacent rewrites unless the reviewer flagged them.
+
+Proportion: this round's verification only has to show that each selected finding is fixed, and its review looks only at the spots that were fixed — it does not re-validate or re-review the original change.
+
+Per-finding detail:
+- H1 (<file:line>): <description trimmed from source>
+- M2 (<file:line>): <description>
+- OQ1 (<file:line>): <description> — resolution: <answer>
+```
+
+Then invoke **<skill tool>** with the chosen target (Step 3 on the Auto path, 4b.4 on the Item-by-item path) and args `fix-from-<source-type>-<source-timestamp>` (e.g. `fix-from-postcheck-2026-05-23_094517`): source-type is `postcheck` / `fullreview` / `checkreview`; source-timestamp is the source file's filename timestamp, or the current time when there is no file. This is the last action of `/fix`.

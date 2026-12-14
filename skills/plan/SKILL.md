@@ -7,31 +7,28 @@ description: Lock the current message into discuss-only mode — no file writes 
 
 # /plan — Lock into discuss-only mode (current message only)
 
-**Active only when the user's currently sent message contains `/plan`**;
-enforces discuss-only mode: **no file writes, no mutating actions**; focus on
-in-conversation analysis, listing options, asking, weighing trade-offs.
-**Scope = one message** — if the next message does not contain `/plan`,
-default behavior resumes immediately, no lock carries over. After discussion
-converges the user separately invokes `/go` / `/commit` / `/todo-add` /
-`/update-docs` or another standalone skill to land — this skill does not
-trigger them.
+Discuss-only mode: **no file writes, no mutating actions** — analyse in
+the conversation, list options, ask, weigh trade-offs. After the
+discussion converges the user lands it by separately invoking `/go` /
+`/commit` / `/todo-add` / `/update-docs` or another skill; this skill
+triggers none of them.
 
 ## Rules
 
-- **Hard scope constraint**: only when the user's **current message
-  literally** contains `/plan` does this mode engage; the mode does not span
-  messages. Next user message without `/plan` → default behavior resumes,
-  all writing tools unlocked. `/plan` appearing in session history does not
-  count as activation
-- **Zero writes**: Write / Edit / NotebookEdit disabled
-- **Bash read-only**: cat / grep / ls / find / git log / git diff /
-  git status / wc / head / tail and similar query commands allowed;
-  **forbidden** git add / commit / push / pull / merge / checkout / reset /
-  rm / mv / mkdir / touch / any file writes / any mutating commands;
-  network write requests (POST / PUT / DELETE) also forbidden
-- **No writing skills**: `/go` / `/commit` / `/todo-add` / `/update-docs` /
-  `/post-check` / `/full-review` and the like may touch files, do not
-  trigger them
+- **Scope = one message.** The mode is active only when the user's
+  **current message literally** contains `/plan`. It does not span
+  messages: a next message without `/plan` resumes default behavior at
+  once, all writing tools unlocked. `/plan` appearing earlier in the
+  session history does not count as activation
+- **Zero writes**: Write / Edit / NotebookEdit are not used
+- **Bash read-only**: query commands are fine (cat / grep / ls / find /
+  git log / git diff / git status / wc / head / tail and the like);
+  **not allowed**: git add / commit / push / pull / merge / checkout /
+  reset, rm / mv / mkdir / touch, any other file write or mutating
+  command, and network write requests (POST / PUT / DELETE)
+- **No writing skills**: `/go` / `/commit` / `/todo-add` /
+  `/update-docs` / `/post-check` / `/full-review` and the like may touch
+  files — do not trigger them
 - **No scratch files**: plan.md / draft.md / notes.md / .scratch — none
 
 ## Discussion posture

@@ -3,144 +3,130 @@ name: full-review
 description: Whole-repo alignment audit — scan ai_context / docs / code / schema for drift, gaps, latent bugs; findings sorted by severity, archived. Triggers: full repo review / alignment audit / full-review / run a review pass.
 ---
 
-> **Language**: per `ai_context/skills_config.md §Language` — disk-bound output (the review report file at `logs/review_reports/...`, the commit landing it, code-comment-style notes) uses `content_language`; user-facing surface (chat prose / the in-conversation report / status lines / findings rendered in chat) uses `conversation_language`. Code identifiers, file paths, field names, frontmatter keys, and structural prefixes (`H1`, `M1`, `OQ1`, `REVIEWED-PASS`, etc.) stay English regardless.
+> **Language**: per `ai_context/skills_config.md §Language`.
+>
+> | Surface | Axis |
+> |---|---|
+> | disk-bound output — the review report file, the commit landing it | `content_language` |
+> | user-facing — chat prose, progress entries, the anchor line, the report as rendered in the conversation | `conversation_language` |
+> | code identifiers, file paths, field names, frontmatter keys, section headings and structural prefixes (`Step N:` / `Findings` / `H1` / `M1` / `L1` / `OQ1` / `**Review model**:`), quoted tool stdout/stderr | stay English |
+>
+> The axis values are re-stated where output is produced: **Step 0** (anchor line), **Step 3** (report file), **Step 4** (conversation render), and the end of every sub-agent brief.
 
-# /full-review — Whole-repo alignment audit
+# /full-review — whole-repo alignment audit
 
-Run a full "spec alignment + implementation risk" review over the entire repository. If `$ARGUMENTS` is present, take it as this round's focus or extra concerns.
+A "spec alignment + implementation risk" review of the entire repository: are docs, `ai_context/`, schema, prompts and implementation aligned, and where is the code wrong or fragile. `$ARGUMENTS`, if present, is this round's focus or extra concerns.
 
-## 0. Load skills config
+**Boundaries.** Audit only. The one file this skill writes and commits is the review report (Step 3); nothing else is modified, nothing is pushed, no fix is attempted.
 
-`Read` `ai_context/skills_config.md`.
+Five steps: **Step 0** config · **Step 1** read the project truth · **Step 2** audit · **Step 3** archive + commit · **Step 4** render in conversation. The archived report is the deliverable — after a context compaction, re-read this file before Step 3 so the file format and commit rules are in view.
 
-- File missing / some section title missing → fail loudly: print missing items + prompt to fill per plugin template, stop
-- A section's content is `(none)` or empty → skip the related steps for that section (treat as project doesn't have this item)
-- A section lists a concrete path but the path doesn't exist → fail loudly: report that the section drifted to a missing path, stop and wait for user to fix
+## Progress
 
-Subsequent steps referring to "skills_config.md `## XX`" cite this config. This skill uses:
-`## Source directories` (implementation-line scan scope),
-`## Data contract directories` (spec-line data-contract scan; includes JSON Schema / proto / OpenAPI / Pydantic / SQL DDL etc.),
-`## Example artifact directories` (artifact-line scan scope),
-`## Core component keywords` (priority check items),
-`## Timezone` (timestamp on result archival),
-`## Language` (read both `content_language` and `conversation_language` here; print them once on the way out of §0 — see below).
+Track the steps so a long audit cannot lose its place:
 
-**Language-axes anchor (after skills_config load)**: print one line `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)`. Both axis values echoed verbatim from §Language; the natural-language prefix translates to `conversation_language` (rendered in the project's chosen language). This anchor is planted before the audit dimensions fan out in "How to work" below.
+- **Runtime has a structured progress tool** (Claude Code `TodoWrite` / Task tools, Codex `update_plan`) → register Step 0 ~ Step 4 before starting (`Step N: <title>`, all `pending`); on entering a step mark it `in_progress` and the previous one `completed`; close the last one at the end. Entries are user-facing → `conversation_language` (`Step N:` stays English). Do not also print progress lines in chat.
+- **No such tool** → print one line `Step N: <title>` in `conversation_language` on entering each step. No checkbox block.
+- A skipped step is never silent: print `Step N skipped (reason: …)`.
 
-## Goals
+## Step 0: Load skills config
 
-First read `ai_context/` and `docs/` to follow the current project truth, then review the whole repository and judge:
-1. Whether docs, ai_context, schema, prompts and implementation are aligned
-2. Whether there are conflicts, ambiguities, stale descriptions, unfulfilled promises
-3. Whether there are bugs, behavioral risks, state-machine / flow gating issues, data consistency risks
-4. Whether the architecture and implementation have obvious problems, hazards, fragile points
-5. Whether there is a "doc says A, code does B, sample data is C" situation
-6. Whether there is legacy logic, half-migrated state, dead code, broken checks, no-op validations
-7. Whether committed samples / artifacts conflict with the repo's claimed status
+Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related check; a listed path that does not exist → stop and report the drift.
 
-## How to work
+This skill uses: `## Source directories` (Code scope), `## Data contract directories` and `## Example artifact directories` (Surface scope), `## Core component keywords` (checklist), `## Timezone` (report timestamp), `## Activity sources` (review-report path + filename pattern; prompt-source and change-log paths).
 
-- Read `ai_context/` first, treating it as the default handoff entry point
-- Then read `docs/requirements.md` and `docs/architecture/`
-- Do not read `logs/change_logs/` by default unless a conflict has surfaced and historical decisions must be traced
-- Then scan the whole repository, including but not limited to:
-  - directories listed in skills_config.md `## Source directories`
-  - directories listed in skills_config.md `## Data contract directories` (skip if `(none)`), and the prompt-sources path from skills_config.md `## Activity sources.Prompt sources.Path` (skip when `(none)`)
-  - directories listed in skills_config.md `## Example artifact directories`
-  - `README.md`, `.gitignore`
-> **Language (sub-agent dispatch)**: when the runtime supports parallelism and the audit dimensions below run as sub-agents, the parent MUST inject the language axes into each sub-agent's prompt explicitly. Include verbatim: "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`; both values from `ai_context/skills_config.md §Language`." Sub-agents do not inherit the parent's language config — they must be told. Sub-agent report-back to the parent is a USER surface; the consolidated review report file is DISK surface. **Place this injection at the end of the sub-agent prompt** (recency-favorable position), not in the header / middle — sub-agents have just read English source files in their audit scope, so the dispatch directive needs recency advantage over the scanned content to keep the reply in `conversation_language`.
+Then print one line in `conversation_language`: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)` — values verbatim; plants the axes in your own output before the audit and any sub-agent reports pile up context.
 
-- Scan in **two dimensions** (the old four audit lines fold in as their checklists — nothing dropped):
-  1. **Code dimension** — directories listed in skills_config.md `## Source directories` (if `(none)` / empty, degrade to every subdirectory under the project root except ai_context / docs / logs / .git / `## Data contract directories` / prompts) + scripts / state machines / validations / retries / rollback. Two lenses together: **wiring** ("does it still hook up / are fields drifting / is gating aligned with the docs") AND **correctness** ("is what it does correct" — edge cases, null / None, exception paths, concurrency, retry / rollback, error handling that hides bugs; whether new or long-unreviewed code risks data loss / security holes / performance regression; uncovered state-machine / gate / invariant branches).
-  2. **Surface dimension** — `ai_context/` + `docs/` + directories listed in skills_config.md `## Data contract directories` (skip `(none)`) + the prompt-sources path from `## Activity sources.Prompt sources.Path` (skip `(none)`) + `## Example artifact directories` (skip `(none)`, else check committed samples / artifacts match the spec) + `README.md` / `.gitignore`. Spec↔implementation alignment; conflicts / ambiguities / stale descriptions / unfulfilled promises; `doc says A / code does B / sample says C`.
-- **Scale the fan-out to repo / scope size** (do not always spawn the max): small repo or a focused `$ARGUMENTS` scope → a single serial pass over both dimensions, **no sub-agents**; larger → one sub-agent per dimension in parallel; very large → **shard the Code dimension** by directory-group (Surface usually stays one). Whole-repo coverage is preserved in every case — only the agent count scales.
+## Step 1: Read the project truth
 
-## Priority check items
+Read `ai_context/` first — it is the handoff entry point and the claim the rest is measured against — then `docs/requirements.md` and `docs/architecture/`. Leave the change-log directory (`## Activity sources.Change logs.Path`) unread unless a conflict has surfaced and its history has to be traced.
 
-- Are `ai_context` and `docs` consistent
-- Is the decisions pair in lockstep: every `#N` in the `ai_context/decisions.md` index has a matching `#N` in the `docs/decisions.md` archive and vice versa (skip if the project has no `docs/decisions.md`), sections match, and no `decisions.md #N` citation in the repo points at a number absent from the index
-- Are `docs/requirements.md` and `docs/architecture/*` consistent
-- Do directories listed in skills_config.md `## Data contract directories` (data contract layer including schema / proto / openapi / pydantic / SQL DDL etc.) cover the core data structures promised in docs (skip if section is `(none)`)
-- Do prompt templates still reference stale fields, old flows, deprecated files
-- Do components listed in skills_config.md `## Core component keywords` actually deliver the gating and validation promised in docs (skip if `(none)` / empty)
-- Are there gaps in Phase / state machine / recovery / rollback / retry / commit gate
-- Is there a "doc claims it will block, code doesn't actually block" situation
-- Is there field name drift or schema-field / code-field mismatch
-- Are programmatic checks actually no-ops, missing checks, empty checks
-- Do `.gitignore`, local artifacts, tracked files contradict each other
-- Do committed samples under skills_config.md `## Example artifact directories` match `ai_context/handoff.md §Current State`, README, docs descriptions
-- Is there content claimed externally as "done / verified" that the repo state does not actually support
+## Step 2: Audit the whole repository
 
-## Audit requirements
+**Scope** — two dimensions, which together cover the repo:
 
-- This is a review, **not a code change**; aside from the new review report from "Result archival (mandatory)" which must be committed, do not modify, commit or push any other file
-- Prioritize "high-value problems" over generic remarks; cover the whole repo but focus on items that genuinely affect follow-up development / extraction quality / runtime correctness
-- Do not lead with a summary, lead with findings
-- Findings are sorted by severity: High / Medium / Low
-- Each finding should include where possible:
-  - Conclusion
-  - Why this is a problem
-  - Scope of impact
-  - Evidence files and specific line numbers
-- If it is "inference" rather than "direct evidence", explicitly label "this is inference"
-- If no problem is found, explicitly say "no clear problem found" and list residual risks and uncovered areas
-- Do not pad with low-value opinions
-- Do not lump "future optimization" into bugs; keep bugs / conflicts / risks / architectural hazards separate
-- When reporting findings: cross-doc conflict → explicitly call out which doc should be treated as the higher-priority truth; `ai_context` is stale → explicitly call out how it will mislead future AI
+1. **Code** — the directories in `## Source directories` (when `(none)` / empty: every subdirectory under the project root except `ai_context/`, `docs/`, `logs/`, `.git/`, `## Data contract directories` and prompts), including scripts.
+2. **Surface** — `ai_context/`, `docs/`, `## Data contract directories`, the prompt-sources path (`## Activity sources.Prompt sources.Path`), `## Example artifact directories`, `README.md`, `.gitignore` (skip `(none)` sections).
 
-## Output format
+**Checklist** — what to look for, in one place:
 
-> **Cross-skill protocol ownership**: this Section defines the review-report 5-section body order (`Findings` → `Alignment Summary` → `Residual Risks` → `Open Questions / Ambiguities` → `Recommendations`) and the finding ID prefix conventions (`H1` / `M1` / `L1` / `OQ1`, stable across merge / withdraw). This is consumed by `/check-review` Step 0 (file pick by pattern), Step 1 (body parse by section names), and Step 3 (per-finding re-check that reuses the original IDs). Renaming any section, reordering them, or changing the ID prefix scheme requires a lockstep edit in `/check-review` per `ai_context/conventions.md §Cross-File Alignment` (row: "Review-report protocol").
+*Surface — do the layers that describe the project agree with each other and with the code?*
 
-> **Language**: user-facing — render the `Findings` / `Alignment Summary` / `Residual Risks` / `Open Questions` / `Recommendations` sections **as printed into the conversation** in `conversation_language` (re-echo the §Language axes here before rendering — a recency anchor right after the disk-bound report write). Section headings and finding ID prefixes (`Findings`, `H1`, `M1`, `L1`, `OQ1`, `Recommend:`) stay English; only descriptive prose / evidence / recommendation text translate. The same sections written to the report **file** at "Result archival" use `content_language` (that section carries its own anchor).
+- `ai_context/` ↔ `docs/` ↔ implementation, and `docs/requirements.md` ↔ `docs/architecture/*`: conflicts, ambiguities, stale descriptions, promises the code does not keep, "doc says A, code does B, sample says C".
+- **Decisions pair**: every `#N` in the `ai_context/decisions.md` index has a matching `#N` in the `docs/decisions.md` archive and vice versa, under the same section (skip when the project has no `docs/decisions.md`); no `decisions.md #N` citation anywhere in the repo points at a number absent from the index.
+- **Data contracts** (schema / proto / OpenAPI / Pydantic / SQL DDL …) cover the core data structures the docs promise; no field-name drift between schema, code and docs.
+- **Prompt templates** do not reference stale fields, old flows or removed files.
+- **Committed samples** under `## Example artifact directories` match the spec, `ai_context/handoff.md §Current State`, README and docs.
+- **`.gitignore` versus reality**: ignored paths that are tracked, local artifacts that are neither ignored nor meant to be committed.
+- **Unsupported "done" claims**: anything stated as done / verified (handoff, README, docs) that the repo state does not back up.
 
-1. `Findings`
-   - Sorted by severity: High → Medium → Low
-   - **Numeric ID required**: within each priority, increment from 1 (`H1` / `H2` / `H3`...; `M1` / `M2`...; `L1` / `L2`...). Follow-up `/check-review` / conversation references must use this ID; once issued, IDs are not reordered (on merge / withdraw, the original ID stays as a placeholder, other entries are not renumbered). Bold in markdown, e.g. `**H1** path/file.py:42 — ...`
-   - Every entry carries a file path and line number
-2. `Alignment Summary`
-   - Brief summary of which layers are aligned and which are most misaligned
-3. `Residual Risks`
-   - Places worth watching even if not confirmed as bugs yet
-4. `Open Questions / Ambiguities`
-   - List points the repo itself cannot uniquely decide and that need product / architecture clarification; number each OQ as `OQ1` / `OQ2`...
-5. `Recommendations`
-   - **Reference only, the user decides**. Before issuing each recommendation, run a three-question self-check:
-     1. **Necessary?** — what happens if we don't fix it? Just an eyesore / OCD → lean "skip" or "leave as todo"
-     2. **Can it be simpler?** — if a 3-line change solves it, do not extract a helper / add a layer / add a config / add a flag
-     3. **Outside this review's scope?** — is the opportunistic "related fix" overflowing this round's goal
-   - One flat list: each finding ID (H1 / M1 / L1...) + each OQ gets "recommend {fix / leave todo / skip}: {one-sentence reason / preferred approach}"
+*Code — does it hook up, and is what it does correct?*
 
-## Result archival (mandatory)
+- **Wiring**: names, fields, params, return values, gates still coherent across modules and with the docs.
+- **Correctness**: edge cases, null / None, exception paths, concurrency, retry / rollback, error handling that hides bugs; data-loss, security and performance risks in new or long-unreviewed code; uncovered state-machine / gate / invariant branches; gaps in phase / recovery / commit-gate logic.
+- **Core components**: each component named in `## Core component keywords` actually delivers the gating and validation the docs promise — look for "doc claims it will block, code does not block".
+- **Hollow checks**: programmatic validations that are no-ops, empty or missing.
+- **Leftovers**: legacy logic, half-migrated state, dead code.
 
-> **Cross-skill protocol ownership**: this Section defines the review-report filename pattern + file-header structure (line `**Review model**: <full model name> (`<model-id>`)`). Filename path + pattern themselves come from `ai_context/skills_config.md ## Activity sources.Review reports.*`; this Section pins down the file-header line and the `{model}` / `{slug}` slug conventions. Consumed by `/check-review` Step 0 (file enumeration via the pattern, filter via `{model}` slug). Renaming the file-header label, changing the slug conventions, or altering the verdict label set (`REVIEWED-PASS` / `REVIEWED-PARTIAL` / `REVIEWED-FAIL`) requires a lockstep edit in `/check-review` per `ai_context/conventions.md §Cross-File Alignment` (row: "Review-report protocol").
+**How to run it — decide by the work, not by the repo size**:
 
-> **Language**: disk-bound — write this review report file at `logs/review_reports/{ts}_{model}_{slug}.md` in `content_language` per `ai_context/skills_config.md §Language`. The file header label `**Review model**:`, the filename's `{model}` slug, and the `REVIEWED-*` verdict labels stay English (structural). The commit message that lands this file follows `content_language`. Code identifiers, file paths, field names stay English regardless.
+- **Risk.** Areas holding a data contract, an irreversible operation, concurrency, security or cross-module state earn an independent correctness reviewer. A directory of static templates does not; a consistency read settles it.
+- **Independence.** Code and Surface share little context, so they parallelise cleanly, and a sub-agent starts without your assumptions about how the repo "should" work.
+- **Speed.** Sharding Code by directory group pays off only when each shard outweighs the cost of spawning and briefing it.
+- Small repo, or a narrow `$ARGUMENTS` focus → one inline pass over both dimensions, no sub-agents.
 
-After review, write the complete round's findings (including False Positives, Open Questions,
-Alignment Summary, Residual Risks, recommended landing order) into the path declared at
-`ai_context/skills_config.md ## Activity sources.Review reports.Path`, using the filename pattern
-declared at `## Activity sources.Review reports.Filename pattern` (defaults: `logs/review_reports/`
-+ `{YYYY-MM-DD_HHMMSS}_{model}_{slug}.md`):
+Whole-repo coverage holds in every case; only the split changes. Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify a finding yourself by reading the lines it cites — do this for every High / Medium a sub-agent returns); **two reviewers on the same files and dimension**; **a second audit round** to confirm the first (re-checking a stored report later is `/check-review`'s job).
 
-```
-<review_reports_path>/<filename pattern with {model} and {slug} substituted>
-```
+> **Every sub-agent brief ends with**: (a) its dimension, its directory scope and the `$ARGUMENTS` focus; (b) "Reply in `conversation_language`=`<value>`; you are read-only — if you do write a disk artifact, use `content_language`=`<value>`"; (c) the `ai_context/` files it needs — a Code reviewer gets the ones describing its shard, not the whole folder (for the Surface reviewer the folder is the audit scope itself). Model and effort per `CLAUDE.md` / `AGENTS.md` §Delegation, never above your own: correctness review inherits yours; doc / Surface consistency can go one tier down; residue scans take the smallest.
 
-- **Timestamp**: execute the command template from skills_config.md `## Timezone` (on §Timezone failure, follow the fallback declared in that section body — system-tz `date '+%Y-%m-%d_%H%M%S'`)
-- **`{model}`**: the model slug that executed this review, lowercase, joined with `-`. Examples:
-  `opus-4-7`, `sonnet-4-6`, `haiku-4-5`, `gpt-5`, `codex`. Forbid spaces,
-  underscores, vendor prefixes (do not write `claude-opus-4-7`, just `opus-4-7`)
-- **`{slug}`**: short English or pinyin name describing this round's theme (e.g.
-  `t-token-watch_review_findings`, `post-phase3_audit`)
-- **File header** must have a line `**Review model**: <full model name> (`<model-id>`)`,
-  matching `{model}` in the filename, for later searching / distinguishing different models' judgments
-- One review = one file; do not append, do not overwrite an old file
-- The review-reports directory only stores review result snapshots; non-overlapping with the change-logs directory (path per `## Activity sources.Change logs.Path`, historical decision records) and the TODO list (path per `## Activity sources.TODO list.Path`)
+**What a finding must carry**:
 
-After writing, **immediately commit this review report file** — do not leave a dirty working tree, otherwise the next `/go` work-location prompt will fold this residue into the dirty summary, forcing the user to spend extra attention, with zero benefit to leaving it dirty.
+- The conclusion, why it is a problem, the scope of impact, and the evidence — file path and line number.
+- "Inference" stated as such when it is not direct evidence.
+- For a cross-doc conflict: which document should be treated as the truth. For stale `ai_context/`: how it will mislead a future session.
+- Kind kept apart: bug / conflict / risk / architectural hazard — a "future optimisation" is not a bug.
 
-- Commit on the **current branch** (`/full-review` is usually run on the user's current branch, no need to switch)
-- Only `git add` this review report file — do not casually bundle other unrelated dirty files into the commit
-- Commit message style: `log(review_reports): /full-review {slug} ({model})`
-- No push, no branch switch; end this review round once committed
+Aim at problems that affect follow-up development or runtime correctness; do not pad the report with low-value opinions. When nothing is wrong, say "no clear problem found" and list the residual risks and the areas not covered.
+
+## Report format
+
+> **Protocol owner**: this section defines the review-report body — the five sections and their order, the `H1` / `M1` / `L1` / `OQ1` ID scheme, the disposition words — and Step 3 defines the filename conventions and the `**Review model**:` header line. `/check-review` consumes them (file pick by pattern and `{model}`, body parse by section name, re-check under the same IDs) and so does `/fix` (it recognises the heading sequence and reads the disposition words). Changing any of them needs the lockstep edit in `ai_context/conventions.md §Cross-File Alignment` (row "Review-report protocol").
+
+Findings lead; there is no opening summary. Five `##` sections, in this order:
+
+1. `## Findings` — sorted High → Medium → Low. Every High and Medium is numbered individually (`H1`, `H2`, …; `M1`, …) with file path and line: `**H1** path/file.py:42 — …`. Low findings worth acting on are numbered the same way (`L1`, …); the rest are summarised in one closing sentence, not enumerated. IDs are stable: later references and `/check-review` use them, and a merged or withdrawn finding keeps its ID as a placeholder — nothing is renumbered.
+2. `## Alignment Summary` — which layers are aligned and which are most misaligned, briefly; at its end, the false positives you ruled out, so the next reviewer does not chase them again.
+3. `## Residual Risks` — worth watching though not confirmed as bugs.
+4. `## Open Questions / Ambiguities` — points the repo cannot settle by itself and that need a product / architecture answer, numbered `OQ1`, `OQ2`, …
+5. `## Recommendations` — for reference; the user decides. One flat list, one entry per finding ID and per OQ, each with exactly one disposition word because `/fix` reads the word as written:
+   - `**H1** → recommend {fix / todo / skip}: {one-sentence reason / preferred approach}`
+   - `**OQ1** → recommend {adopt <answer> / defer / skip}: {one-sentence reason}`
+   - then the suggested landing order, by ID.
+
+   Before choosing a disposition, ask: *Necessary?* (if leaving it only looks untidy → `skip` or `todo`) · *Can it be simpler?* (a three-line change needs no helper, layer, config or flag) · *Outside this review's scope?* (a "related fix" that overflows the goal → `todo`).
+
+## Step 3: Archive the report + commit
+
+> **Language**: the report file and its commit message are disk artifacts → `content_language`, whatever language the audit notes and sub-agent reports arrived in. The `**Review model**:` label, the filename and the section headings stay English.
+
+Write the complete report — the five sections above — to a new file:
+
+`<## Activity sources.Review reports.Path>/<## Activity sources.Review reports.Filename pattern with {model} and {slug} substituted>` (defaults: `logs/review_reports/` + `{YYYY-MM-DD_HHMMSS}_{model}_{slug}.md`)
+
+- **Timestamp**: run the `## Timezone` command template, or its declared fallback when missing.
+- **`{model}`**: slug of the model that ran this review — lowercase, joined with `-`, no spaces, underscores or vendor prefix (`opus-4-7`, `sonnet-4-6`, `gpt-5`, `codex`; not `claude-opus-4-7`). `/check-review` filters on it.
+- **`{slug}`**: short English name for this round's theme (e.g. `post-phase3_audit`).
+- **File header** carries the line `**Review model**: <full model name> (`<model-id>`)`, matching `{model}` in the filename, so reviews by different models can be told apart.
+- One review = one file: never append to or overwrite an earlier report. The directory holds review snapshots only — not change logs, not todo items.
+
+Then **commit this file immediately** — left dirty, it would show up in the next `/go`'s work-location question for no benefit:
+
+- on the current branch; `git add` only the report file, nothing else that happens to be dirty;
+- message: `log(review_reports): /full-review {slug} ({model})`;
+- no push, no branch switch.
+
+## Step 4: Render the report in conversation
+
+> **Language anchor reset**: Step 3 just wrote `content_language` text and sub-agent reports may have come back in English. Before rendering, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language. Report prose (descriptions, evidence, reasons) → `conversation_language`; the five headings, ID prefixes and file paths stay English.
+
+Print the same five sections in full, then one last line naming the archived file: `Report: <path>`. This is the last output of the run and the user decides from it (`/fix` and `/check-review` both pick the report up from this session or from disk). Do not start fixing.

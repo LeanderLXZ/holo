@@ -7,97 +7,84 @@ description: Reverse-chronological timeline of the latest N project actions (git
 
 # /recent-activity — Reverse-chronological timeline of latest N project actions
 
-Merge the most recent N "actions" in the project into a block view sorted in reverse chronological order; each entry not only lists the timestamp but expands the body (commit body / change_log head) so you can directly see "what was done / what was changed / what was deleted / what was rolled back". Three sources, all anchored in `ai_context/skills_config.md ## Activity sources`:
+Merge the most recent N "actions" in the project into one block view, newest first. Each entry carries its timestamp and its body (commit body / change-log head), so the reader sees directly what was done, changed, deleted or rolled back. Three sources, all anchored in `ai_context/skills_config.md ## Activity sources`:
 
-1. **git commits** (current branch, no merges; with commit body)
-2. **change logs** (markdown files under the path declared at `## Activity sources.Change logs.Path` whose filename matches `## Activity sources.Change logs.Filename time pattern`; with file body head)
-3. **todo entries** (the per-entry field named at `## Activity sources.TODO list.Per-entry updated-time field` of each entry in the file at `## Activity sources.TODO list.Path`; only the entry title is expanded)
+1. **git commits** (current branch `HEAD`, no merges, no cross-branch aggregation; with commit body)
+2. **change logs** (markdown files under `## Activity sources.Change logs.Path` whose filename matches `## Activity sources.Change logs.Filename time pattern`; with the head of the file body)
+3. **todo entries** (the field named at `## Activity sources.TODO list.Per-entry updated-time field` of each entry in the file at `## Activity sources.TODO list.Path`; title only)
+
+**Read-only**: no `git checkout` / `merge` / `push` / `fetch` / `commit`, no change to the todo list or the change logs, no external API call. It lists facts — no recommended actions or commentary at the end; the user decides what to do with them.
 
 ## Step 0: Load skills config
 
-`Read` `ai_context/skills_config.md`, taking:
+Read `ai_context/skills_config.md`. The file, either section below, or any path they declare missing → stop and report what is missing (point to the plugin template for the expected shape).
 
-- `## Timezone` → timezone command template (used to parse filename timestamps and to render with timezone)
-- `## Activity sources` → change_logs path + filename time pattern + todo_list path + updated-field name
-
-If any section is missing or any path is missing → fail loudly: print missing items + prompt to fill per plugin template, stop.
+This skill uses: `## Timezone` (command template — parses filename timestamps and renders times with timezone), `## Activity sources` (change-log path + filename time pattern, todo-list path + updated-time field label).
 
 ## Step 1: Parse $ARGUMENTS
 
-Tokenize (whitespace split, order-independent):
+Whitespace-split tokens, in any order:
 
 | Token shape | Meaning |
 |---|---|
 | Plain integer / `N=<int>` | Take the most recent N entries (default 10) |
-| `commits` / `logs` / `todo` | Source filter (stackable, multiple = OR) |
+| `commits` / `logs` / `todo` | Source filter (stackable, several = OR) |
 
-Defaults: N = 10, source = scan all.
+Defaults: N = 10, all sources.
 
-Illegal token → print "unrecognized token `<val>`, allowed: <integer / N=<int> / commits / logs / todo>" and stop.
+Any other token → say it is not recognized, list the allowed ones (integer / `N=<int>` / `commits` / `logs` / `todo`), and stop. There is no time-window argument (`24h` / `since=...`): for time filtering point the user to `git log --since`, or to `/branch-inventory` for commit times.
 
-**N applies to the merged total count** (not per-source N); when one source has many more entries than the others, do not enforce a quota — the reverse ordering naturally takes the top N.
+**N is the merged total**, not a per-source quota: each source is oversampled to `3*N`, and the reverse sort after merging takes the top N even when one source dominates.
 
-## Step 2: Collect git commits (with body; if source includes commits)
+## Step 2: Collect git commits (when the source set includes commits)
 
 ```
 git log -n <3*N> --no-merges --pretty=format:'==REC==%n%cI%n%h%n%s%n--BODY--%n%b' HEAD
 ```
 
-Split on `==REC==`; parse each record as:
+Split on `==REC==`. Per record: line 1 `%cI` (ISO timestamp with timezone), line 2 `%h` (short sha), line 3 `%s` (subject), line 4 the `--BODY--` separator, line 5 up to the next `==REC==` is `%b` (commit body — possibly multiline, possibly empty).
 
-- Line 1: `%cI` (ISO timestamp with timezone)
-- Line 2: `%h` (short sha)
-- Line 3: `%s` (subject)
-- Line 4: `--BODY--` separator
-- Line 5 to the next `==REC==`: `%b` (commit body, may be multiline; may be empty)
+**Body rendering**:
+- Empty body → `(no body)`
+- Non-empty → **the first 25 lines** verbatim; longer → append `(… body truncated, run git show <sha> for full content)`
+- Do not escape backticks / pipes / markdown markers — the output is a block view, not a table, so the body embeds as-is
 
-**Body rendering rules**:
-- Empty body (most single-line commits) → show `(no body)`
-- Non-empty body → preserve **the first 25 lines** verbatim; if longer, append `(… body truncated, run git show <sha> for full content)`
-- Do **not** escape backticks / pipes / markdown markers in the body — embed directly as a markdown block (output format is block view not table, no cell boundary conflict)
-
-## Step 3: Collect change_logs (if source includes logs)
-
-Per skills_config.md `## Activity sources` change logs path and filename time pattern:
+## Step 3: Collect change logs (when the source set includes logs)
 
 ```
 ls -1 <change_logs_path>/*.md | sort -r | head -n <3*N>
 ```
 
-Filenames in reverse order, **build an index only**: parse the timestamp from each filename (e.g.
-`2026-04-30_134108_skills_polish.md` → `2026-04-30T13:41:08`, joined with timezone from skills_config
-`## Timezone`), record `(timestamp, filename, slug)`. slug = filename
-minus the time prefix and the `.md` suffix, with underscores swapped for spaces. This pass opens no file — building the index first avoids reads on logs that Step 5 trims away after merging.
+**Build an index only** — this pass opens no file, so logs that Step 5 trims away are never read. Parse the timestamp out of each filename (e.g. `2026-04-30_134108_skills_polish.md` → `2026-04-30T13:41:08`, joined with the timezone from `## Timezone`) and record `(timestamp, filename, slug)`; slug = the filename minus the time prefix and the `.md` suffix, underscores turned into spaces.
 
-**Deferred body read** — after Step 5's merge+trim, for only the `log` entries that survive, `Read` each corresponding file (git body already grabbed in Step 2, todo not expanded):
-- `Read <change_logs_path>/<filename>` with `limit: 40` (the first 40 lines cover the head section "## Background / ## Change list")
-- When rendering, preserve **the first 25 lines** (including the H1/H2 heading and head section content); if over 25 lines, append `(… log truncated, see <filename>)`
-- File missing or read failure → that entry body shows `(log read failure: <error>)`, do not stop
+**Deferred body read** — after Step 5's merge + trim, only for the `log` entries that survive:
+- `Read <change_logs_path>/<filename>` with `limit: 40` (enough for the head sections)
+- Render **the first 25 lines** (H1 / H2 headings and head-section content included); longer → append `(… log truncated, see <filename>)`
+- File missing or unreadable → that entry's body is `(log read failure: <error>)`; do not stop
 
-## Step 4: Collect todo_list updates (if source includes todo)
+## Step 4: Collect todo updates (when the source set includes todo)
 
-`Read` `<todo_list_path>` (per skills_config.md `## Activity sources.TODO list.Path`) for the full text (todo_list is typically ~700 lines; this skill must scan the whole body, no `limit`).
+`Read` `<todo_list_path>` in full — no `limit`; every entry body has to be scanned, however long the file is.
 
-Split by `### [T-XXX]` blocks (note the brackets in the heading need escaping); inside each block grep one line whose label is exactly the value of `## Activity sources.TODO list.Per-entry updated-time field` (typically `**Updated**`):
+Split into `### [T-XXX]` blocks (the brackets need escaping in a pattern). In each block find the one line whose label is exactly the configured updated-time field (typically `**Updated**`):
 
 ```
 <configured field label>: YYYY-MM-DD HH:MM <TZ>
 ```
 
-**Skip entries missing this field** (legacy format residue / entries never touched by `/todo-add`; do not count as "recent action").
+**An entry without this field is skipped** — it was never touched through `/todo-add` and does not count as a recent action.
 
-Sort by timestamp DESC and take the top `3*N`, recording `(timestamp, T-XXX, title first line)`.
-**Do not expand entry body** (motivation / change list / status field are not read; for detail let the user open `docs/todo_list.md#T-XXX`).
+Sort by timestamp DESC, take the top `3*N`, record `(timestamp, T-XXX, first line of the title)`. **The entry body is not expanded** (context / change manifest / state are not read) — for detail the user opens `docs/todo_list.md#T-XXX`.
 
 ## Step 5: Merge + reverse-sort + take top N
 
-Merge results from Step 2 / 3 / 4, sort by Timestamp **DESC**, trim to N entries. (Surviving `log` entries then get their body read per Step 3's deferred-read note.)
+Merge the Step 2 / 3 / 4 results, sort by timestamp **DESC**, trim to N. Then read the bodies of the surviving `log` entries (Step 3, deferred read).
 
-If the pre-merge total > N: at the end of the output print one line `(… more earlier actions not listed; use N=<larger> to see more)`.
+Pre-merge total > N → end the output with `(… more earlier actions not listed; use N=<larger> to see more)`.
 
 ## Step 6: Output (block view)
 
-Fixed format:
+A short header, then one block per entry separated by `---`. Ordinals 1..N are the post-merge reverse position; timestamps are always ISO 8601 with timezone. Shape:
 
 ```
 ## /recent-activity — latest N
@@ -112,7 +99,7 @@ Fixed format:
 
 **<commit subject>**
 
-<commit body — up to 25 lines; empty body shows "(no body)"; over-length appends truncation line>
+<commit body per Step 2>
 
 ---
 
@@ -120,7 +107,7 @@ Fixed format:
 
 **<filename slug>**
 
-<first 25 lines of change_log head — preserve markdown verbatim>
+<first 25 lines of the change-log head, markdown verbatim>
 
 ---
 
@@ -132,13 +119,3 @@ Fixed format:
 
 ---
 ```
-
-Ordinal numbers 1..N reflect post-merge reverse position; timestamps always use ISO 8601 with timezone.
-
-**Do not append recommended actions / commentary at the end** — this skill lists facts only, the user decides what to do with them.
-
-## Constraints
-
-- **Read-only**: no `git checkout` / `merge` / `push` / `fetch` / `commit`, no mutation of todo_list / change_logs, no external API calls
-- **Current-branch view** (`HEAD`), no cross-branch aggregation; merge commits ignored (`--no-merges`); each source oversampled to `3*N` then trimmed to N after merging
-- No time-window argument (`24h` / `since=...` unsupported); for time filtering use `/branch-inventory` to view commit times, or run `git log --since` directly

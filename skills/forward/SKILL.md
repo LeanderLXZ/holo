@@ -3,123 +3,95 @@ name: forward
 description: Merge the current branch into one or more sibling branches with per-branch conflict triage. No push / force / rebase. Triggers: forward / sync to develop / push commits to other branches / push to X Y Z.
 ---
 
-> **Language**: per `ai_context/skills_config.md §Language` — disk-bound output (logs / docs / commit messages / code comments / files written) uses `content_language`; user-facing surface (chat prose / `AskUserQuestion` prompts and option labels / progress-tool entry `content` / status lines / strategy declarations / findings rendered in chat) uses `conversation_language`. Code identifiers, file paths, field names, frontmatter keys, and structural prefixes (`Step N:`, `LOG:`, etc.) stay English regardless.
+> **Language**: per `ai_context/skills_config.md §Language` — user-facing surface (chat prose, `<ask tool>` prompts and option labels, progress entries, the notes and status text of the classification and result tables) uses `conversation_language`; disk-bound output uses `content_language` (this skill writes none of its own — merge commits keep git's default message). Branch names, git terms (`ff`, `merge commit`, `HEAD`), the `Step N:` prefix and quoted git stdout/stderr stay English.
 
 # /forward — Explicit branch sync
 
-`git merge` the latest commit on the current branch (= source branch) into one or more target branches.
-**Pure merge, no push / no --force / no --amend / no rebase** — only fast-forward / merge-commit the current branch into each target.
+`git merge` the latest commit of the current branch (the source) into one or more target branches — fast-forward or merge commit, nothing else:
 
-## Progress reporting
+- **Pure merge.** No `git push`, no `--force` / `--force-with-lease`, no `--amend`, no `git rebase`, no `git reset`. The only ref operation besides `git merge` is `git merge --abort` on a conflict. Pushing is `/push`, separately.
+- **Conflicts are never resolved here.** A merge that conflicts is aborted and the branch is marked for the user — also when the user chose "merge anyway". No half-merged state is left behind.
 
-The flow below is split into `## Step 0:` ~ `## Step 5:` (the leading `## $ARGUMENTS parsing` section is argument parsing, not a formal step).
+## Progress
 
-**Before entering Step 0**: call **<progress tool>** to pre-register all of Step 0 ~ Step 5 (one entry per step, `content` = `Step N: <sub-section title>`, `status` = `pending` for all; `$ARGUMENTS` parsing is not counted). This is a hard requirement — **do not proceed without calling <progress tool>**.
+Track the steps so the run cannot lose its place (`$ARGUMENTS` parsing is not a step):
 
-Each time you enter a step: call **<progress tool>** to flip the current step to `in_progress` (mark the previous step `completed` in the same call), then do the real work. **Do not skip the call across step boundaries**. Progress is rendered directly by the <progress tool> UI — **do not print `[/forward] Step N: ...` style progress lines in the conversation**.
+- **Runtime has a structured progress tool** (Claude Code `TodoWrite` / Task tools, Codex `update_plan`) → register Step 0 ~ Step 5 before starting (`Step N: <title>`, all `pending`); on entering a step mark it `in_progress` and the previous one `completed`; close the last one at the end. Entries are user-facing → `conversation_language` (`Step N:` stays English). Do not also print progress lines in chat.
+- **No such tool** → print one line `Step N: <title>` in `conversation_language` on entering each step. No checkbox block.
+- A skipped step is never silent: print `Step N skipped (reason: …)`.
 
-Skipping a step: call **<progress tool>** to mark the entry directly `completed`, and print one line `Step N skipped (reason: …)` in the conversation — "reason" is information the UI lacks, keep that line; do not silently skip.
-
-Final step completion: call **<progress tool>** to mark the last entry `completed`.
-
-**<progress tool> resolution**: Claude → `TodoWrite` (rendered as "Update Todos"); Codex → `update_plan`; other runtimes (no structured progress tool, e.g. Copilot agent mode) → maintain a markdown checkbox list in the response text as step state, rewriting the whole block on every state change. Semantic alignment: pre-register + flip state + mark complete.
-
-**<ask tool> resolution**: Claude → `AskUserQuestion` (max 4 questions per call, batch if more); other runtimes (no structured ask tool, e.g. Codex / Copilot agent mode) → number questions in the response text with options per question and let the user answer all at once (still max 4 per batch, batch if more).
+**<ask tool>**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes → number the questions with their options in the response and let the user answer in one pass (same batches of 4).
 
 ## `$ARGUMENTS` parsing
 
-`$ARGUMENTS` = target branch name list (space-separated), processed by these rules:
+`$ARGUMENTS` = space-separated list of target branch names.
 
-1. **`$ARGUMENTS` empty** → targets = all "candidate non-current branches", defined as:
-   every local branch listed by `git branch --format='%(refname:short)'`, excluding the current branch
-2. **`$ARGUMENTS` non-empty** → tokenize and take each token as a target branch name; all tokens enter the candidate list (do not verify existence / sync state here, leave that to Step 2)
+1. **Empty** → targets = every local branch from `git branch --format='%(refname:short)'` except the current one.
+2. **Non-empty** → each token is a target branch name. All tokens become candidates; existence and sync state are Step 2's business.
 
-The source branch is always `git branch --show-current` (**the current branch**) — `/forward` does not accept a "source" argument. To change source → user must `git checkout <source>` first, then run `/forward`.
+The source is always `git branch --show-current`. `/forward` takes no source argument: to forward from another branch the user runs `git checkout <source>` first.
 
 ## Step 0: Load skills config
 
-`Read` `ai_context/skills_config.md`.
+Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-- File missing / some section title missing → fail loudly: print missing items + prompt to fill per plugin template, stop
-- A section's content is `(none)` or empty → skip the related steps for that section (treat as project doesn't have this item)
-- A section lists a concrete path but the path doesn't exist → fail loudly: report that the section drifted to a missing path, stop and wait for user to fix
-
-Subsequent steps referring to "skills_config.md `## XX`" cite this config. This skill uses:
-`## Background processes` (Step 2 candidate triage: process detection),
-`## Protected branch prefixes` (Step 2 candidate triage: protected branch classification),
-`## Main branch policy` (Step 2 candidate triage: main branch protection notice).
+This skill uses: `## Protected branch prefixes` (Step 2 🔒 class), `## Background processes` (Step 2 ⚙️ class).
 
 ## Step 1: Pre-check
 
-- `git branch --show-current` to get source branch; detached HEAD → stop and report, ask user to checkout first
-- `git status --porcelain` to inspect the working tree:
-  - **dirty** (any staged / unstaged / untracked-not-ignored change) → **stop and report**, ask user to `/commit` or `git stash` first; `/forward` does not accept a dirty source
-  - clean → enter Step 2
-- Source branch commit count = 0 (empty repo / new branch with no commits) → stop and report
+- `git branch --show-current` → source branch. Detached HEAD → stop and report; ask the user to check out a branch first.
+- `git status --porcelain`:
+  - **dirty** (any staged / unstaged / untracked-not-ignored change) → **stop and report**: `/forward` does not run from a dirty source and does not stash on the user's behalf. The user runs `/commit` or `git stash` first.
+  - clean → Step 2.
+- Source has no commits (empty repo / brand-new branch) → stop and report.
 
 ## Step 2: Candidate triage (classification)
 
-For each target branch resolved from `$ARGUMENTS`, classify one by one:
+Classify each target branch:
 
 | Label | Trigger | Follow-up |
 |---|---|---|
-| ❌ missing | `git rev-parse --verify <branch>` fails | Skip Step 3 / Step 4 entirely; annotate in final result list |
-| 🔒 protected | Branch matches a prefix listed in skills_config.md `## Protected branch prefixes` (`(none)` → this class does not trigger) | Enter Step 4 prompt (default suggestion: skip) |
-| ⚙️ has process | Per skills_config.md `## Background processes`, a pgrep pattern matches (`(none)` → this class does not trigger) | Enter Step 4 prompt (default suggestion: skip) |
-| 💾 dirty | The branch's corresponding worktree has uncommitted changes (`git -C <worktree> status --porcelain` non-empty; branches with no actual worktree degrade to "never checked out → treated as clean") | Enter Step 4 prompt |
-| ✅ already synced | `git merge-base --is-ancestor <source> <branch>` returns 0 (i.e. source is an ancestor of branch) | Skip Step 3 / Step 4 entirely; final result list marks "already synced, skipped" |
-| ⚠️ pre-check conflict | Dry-run detects a merge conflict — git ≥ 2.38 prefers `git merge-tree --write-tree --no-messages <source> <branch>` non-zero exit = conflict; older git falls back to `git merge-tree $(git merge-base <source> <branch>) <source> <branch>` and scans output for `<<<<<<<` markers | Enter Step 4 prompt |
-| 🟢 mergeable | None of the above triggers | Enter Step 3 batch execution |
+| ❌ missing | `git rev-parse --verify <branch>` fails | Skips Step 3 and Step 4; noted in the final result |
+| 🔒 protected | Branch matches a prefix in `## Protected branch prefixes` (`(none)` → class never triggers) | Step 4 prompt (default suggestion: skip) |
+| ⚙️ has process | A pgrep pattern from `## Background processes` matches (`(none)` → class never triggers) | Step 4 prompt (default suggestion: skip) |
+| 💾 dirty | The branch's worktree has uncommitted changes (`git -C <worktree> status --porcelain` non-empty; a branch with no worktree was never checked out → treated as clean) | Step 4 prompt |
+| ✅ already synced | `git merge-base --is-ancestor <source> <branch>` returns 0 (source is an ancestor of branch) | Skips Step 3 and Step 4; final result says "already synced, skipped" |
+| ⚠️ pre-check conflict | Dry-run finds a merge conflict — git ≥ 2.38: `git merge-tree --write-tree --no-messages <source> <branch>`, non-zero exit = conflict; older git: `git merge-tree $(git merge-base <source> <branch>) <source> <branch>` and scan the output for `<<<<<<<` markers | Step 4 prompt |
+| 🟢 mergeable | None of the above | Step 3 batch merge |
 
-Print a small classification table (one line per branch: `<branch> | <label> | <one-sentence note>`) so the user has a complete view before Step 3 / Step 4.
+Print a small classification table, one line per branch (`<branch> | <label> | <one-sentence note>`), so the user has the whole picture before anything is merged.
 
 ## Step 3: Batch unobstructed merge
 
-For every target branch marked 🟢, **merge one by one without asking**:
+Merge every 🟢 branch one by one, **without asking** (a target equal to the source is skipped):
 
-- If the branch = current HEAD (impossible — already excluded in Step 2; keep this as a defensive check) → skip
-- Otherwise `git checkout <branch> && git merge <source>`
-  - fast-forward succeeds → print one line `✅ <branch>: ff-merge OK`
-  - forms a merge commit → reuse git's default commit message (`Merge branch '<source>'`), print one line `✅ <branch>: merge commit OK`
-  - **unexpected** conflict at runtime (inconsistent with Step 2 dry-run; possibly from external state change) → `git merge --abort` to return to a clean state, mark that branch ⚠️ for later prompt; do not stop, keep going
-- After all are processed, `git checkout <source>` to return to the source branch
+- `git checkout <branch> && git merge <source>`
+  - fast-forward → print `✅ <branch>: ff-merge OK`
+  - merge commit → keep git's default message (`Merge branch '<source>'`); print `✅ <branch>: merge commit OK`
+  - **unexpected conflict** (the Step 2 dry-run said clean; state changed underneath) → `git merge --abort`, mark the branch ⚠️ for the Step 4 prompt, and keep going with the next branch.
+- After the last one, `git checkout <source>`.
 
-## Step 4: Prompt per obstructed branch (only ⚠️ classes prompt)
+## Step 4: Prompt per obstructed branch
 
-Handle per classification label:
+- **❌ missing / ✅ already synced** → no prompt; they go straight to the final result.
+- **🔒 protected / ⚙️ has process / 💾 dirty / ⚠️ pre-check conflict / Step 3 unexpected conflict** → ask per branch via **<ask tool>**, three options each:
+  1. **Skip this branch (recommended)** — leave it untouched; the final result records "skipped: <reason>".
+  2. **Merge anyway** — by class:
+     - **🔒 / ⚙️ / ⚠️ pre-check conflict / Step 3 unexpected conflict** → `git checkout <branch> && git merge <source>`; on conflict `git merge --abort` and mark "⚠️ conflict, manual fix needed"; then `git checkout <source>`.
+     - **💾 dirty** → the branch is checked out in another worktree, so a source-side `git checkout <branch>` would be rejected. Merge inside that worktree instead: `git -C <worktree-path> merge <source>`. The target's uncommitted changes stay intact. If git refuses the merge because it would touch them, return to the prompt and ask the user to commit / stash in the target worktree first. On conflict `git -C <worktree-path> merge --abort` and mark "⚠️ conflict, manual fix needed".
+  3. **Stop, I'll handle it manually** — end `/forward` here: print what is done and what is still pending, then stop the whole skill.
 
-- **❌ missing / ✅ already synced** → **do not prompt**, fold directly into the final result list
-- **🔒 protected / ⚙️ has process / 💾 dirty / ⚠️ pre-check conflict / Step 3 unexpected conflict** → ask one by one via **<ask tool>**, 3 options each:
-  1. **Skip this branch (recommended)** — do not touch this branch, record "skipped: <reason>" in the final result
-  2. **Merge anyway** — execution mechanism per class:
-     - **🔒 protected / ⚙️ has process / ⚠️ pre-check conflict / Step 3 unexpected conflict** → `git checkout <branch> && git merge <source>`; on conflict `git merge --abort` to revert and mark "⚠️ conflict, manual fix needed"; after merge return via `git checkout <source>`
-     - **💾 dirty** (target = another worktree's dirty working tree, target branch already checked out there, source-side `git checkout <branch>` will be rejected by git) → **do not** checkout on the source side; instead `git -C <worktree-path> merge <source>` to merge directly inside the target worktree; the target's dirty changes stay intact (git itself will reject the merge because it involves uncommitted changes, in which case return to the prompt and ask the user to commit / stash in the target worktree first); on conflict `git -C <worktree-path> merge --abort` to revert and mark "⚠️ conflict, manual fix needed"
-  3. **Stop, I'll handle it manually** — terminate `/forward`, print current done / pending status, **end the whole skill**
-
-After asking through all ⚠️ classes, regardless of the user's choices, enter Step 5.
+Once every obstructed branch has been asked about, go to Step 5 whatever the answers were.
 
 ## Step 5: Final result list
 
-Print a result table (**always print, do not omit**):
+Always print the result — `Source branch: <source>`, then a table with one row per target branch and its status (wording in `conversation_language`), one of:
 
-```
-Source branch: <source>
+- `✅ merged (ff)`
+- `✅ merged (merge commit)`
+- `✅ already synced, skipped`
+- `⏭ user chose to skip (reason: <label>)`
+- `⚠️ conflict, manual fix needed`
+- `❌ branch missing`
 
-Target branch | Status
---------------|-------
-<b1>          | ✅ merged (ff)
-<b2>          | ✅ merged (merge commit)
-<b3>          | ✅ already synced, skipped
-<b4>          | ⏭ user chose to skip (reason: <label>)
-<b5>          | ⚠️ conflict, manual fix needed
-<b6>          | ❌ branch missing
-```
-
-At the end print `Current HEAD: <source>` to confirm `/forward` did not leave the user on another branch. **No push** (`/push` is a separate operation).
-
-## Constraints
-
-- **Pure merge**: no `git push`, no `--force` / `--force-with-lease`, no `--amend`, no `git rebase`, no `git reset` (do not touch git refs outside `git merge --abort` on conflict)
-- **Source is always the current branch**: source change is the user's responsibility via prior `git checkout`; `/forward` does not accept a source argument
-- **Dirty source = stop**: do not "stash then forward"; the user decides stash / commit
-- **Conflict = stop and ask**: do not auto-resolve conflicts; even if user picks "merge anyway" and hits a real conflict, only abort — never leave a half-merged state
+End with `Current HEAD: <source>`, confirming `/forward` did not leave the user on another branch.

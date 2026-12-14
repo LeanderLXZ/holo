@@ -10,8 +10,8 @@
 > 本段是下方三个子表的缓存，由编辑某条目正文的人在正文段
 > 进行任何 add / edit / segment-move / completion / abandonment
 > 之后**立即**刷新。刷新规则参见 `## File guide → Index maintenance`。
-> `/todo` skill（若使用）不解析正文 —— 它只读这份 Index，所以
-> 本段必须与正文保持同步；这里漂移意味着 `/todo` 会给出错误答案。
+> `/todo-check` skill（若使用）不解析正文 —— 它只读这份 Index，所以
+> 本段必须与正文保持同步；这里漂移意味着 `/todo-check` 会给出错误答案。
 <!-- holo:section end -->
 
 ### 🟢 In Progress (0)
@@ -150,7 +150,7 @@ Discussing）。新条目必须包含 "What to record" 中的字段，
 
 文件顶部的 `## Index (auto-generated; do not hand-edit)` 段
 缓存了三个子表。**在正文进行任何 add / edit /
-segment-move / completion / abandonment 之后刷新。** `/todo`
+segment-move / completion / abandonment 之后刷新。** `/todo-check`
 skill 只读这一段。
 
 **触发**刷新 —— 以下任一：
@@ -237,7 +237,7 @@ schema 路径 / 行号 / 决策编号 / 行话**，除非
 
 ### 何时阅读
 
-- 用户问待办 / 接下来做啥 → `/todo` skill（只读
+- 用户问待办 / 接下来做啥 → `/todo-check` skill（只读
   Index）。
 - 开始任何改动之前，**读一次**避免
   重复规划。

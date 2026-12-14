@@ -51,6 +51,9 @@ folder in the order specified by `ai_context/instructions.md`:
 
 After finishing, **stop and wait for the user's instruction.** Do not
 start modifying code, schemas, or docs on your own initiative.
+
+This applies to the main session. A dispatched sub-agent skips the full
+read and loads only the `ai_context/` files its brief names.
 <!-- holo:section end -->
 
 ## What Not To Load By Default <!-- holo:heading -->
@@ -90,6 +93,29 @@ docs — and after any task-type switch — pause and answer:
 
 If any answer is "I don't remember" or "I'm guessing" → re-read the
 relevant `ai_context/` file before proceeding.
+<!-- holo:section end -->
+
+## Delegation <!-- holo:heading -->
+
+<!-- holo:section start -->
+When you hand work to a sub-agent or sub-task and the runtime lets you
+choose its model or reasoning effort, match them to the work.
+**Never above your own**, on either axis — inherit, or go lower. A
+parameter left unset inherits; leave it unset when you cannot tell your
+own setting.
+
+- Mechanical work (residue greps, inventories, running a known command
+  and reporting the result) → smallest model, low effort.
+- Well-specified routine edits with clear acceptance → one model tier
+  down.
+- Judgment (design, correctness / concurrency / security review,
+  root-cause debugging, merging user content, anything irreversible)
+  → inherit your own model and effort.
+
+When unsure which line fits, inherit. Do not downshift where a wrong
+answer would go unnoticed. If a cheaper agent's result looks shaky,
+redo it one model tier up — at most your own — instead of retrying at
+the same tier; past that, do it yourself.
 <!-- holo:section end -->
 
 ## Sync with CLAUDE.md <!-- holo:heading -->

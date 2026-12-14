@@ -7,7 +7,9 @@ description: Periodic progress report (default 5min) for background processes de
 
 # /monitor — Background-process progress monitor
 
-Monitor running background tasks at a fixed interval, periodically reporting progress, errors, efficiency, and estimated completion time to the user. **Read-only**: when an issue surfaces, first diagnose the cause and give the user information plus recommendations; do not rush to act.
+Monitor running background tasks at a fixed interval, periodically reporting progress, errors, efficiency, and estimated completion time to the user.
+
+**Read-only — diagnose, never act**: no kill / restart / config change / file edit / log deletion / artifact mutation. When an issue surfaces, find the cause and give the user information plus recommendations (§4); act only on the user's explicit approval.
 
 `$ARGUMENTS`: refresh interval + optional scenario description. Examples:
 - `/monitor` → default 5 minutes
@@ -19,17 +21,13 @@ Parse rule: the first token shaped like `{N}min` / `{N}s` / `{N}m` / plain numbe
 
 ## 0. Load skills config
 
-`Read` `ai_context/skills_config.md`.
+Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-- File missing / a section heading missing → fail loudly: print the missing item + suggest filling in from the plugin template, stop
-- `## Background processes` content is `(none)` or empty: check whether `$ARGUMENTS` provides an ad-hoc PID / process pattern / log path; if none, print "this project's skills_config.md `## Background processes` is not declared, and $ARGUMENTS did not specify a monitoring target either; monitor has nothing to watch, stopping" and exit
-- A section lists a concrete path but the path does not exist → fail loudly: report the drift to a missing path and stop for the user to fix
+This skill uses: `## Background processes` (§2 process inventory), `## Timezone` (§3 per-round timestamp), `## Language` (both axis values, for every report, alert and the final summary).
 
-When subsequent steps reference "skills_config.md `## XX`" they refer back to this config. This skill uses:
-`## Background processes` (Step 2 process inventory), `## Timezone` (Step 3 per-round Timestamp),
-`## Language` (Step 3 per-round report + Step 5 final summary — read both axis values here).
+`## Background processes` being `(none)` or empty has its own rule here: look in `$ARGUMENTS` for an ad-hoc PID / process pattern / log path. None there either → tell the user that no monitoring target is declared in `## Background processes` and none was given in `$ARGUMENTS`, so there is nothing to watch; stop.
 
-After reading, print one line **Language-axes anchor**: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)`. Both axis values are echoed **verbatim** from the §Language section; the bracketed source path stays English; the natural-language prefix translates to `conversation_language`. `/monitor` is a **long-running loop** — each round tails English logs and reads English command lines / JSON progress files immediately before rendering, so this anchor is planted once here and re-anchored at every render surface (Step 3, Step 5). Carry the two axis values forward for the whole session; do not re-read the config each round.
+After reading, print one **Language-axes anchor** line: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)` — both values **verbatim** from §Language; the bracketed source path stays English; the prefix is rendered in `conversation_language`. `/monitor` is a **long-running loop**: every round tails English logs and reads English command lines / JSON progress files right before rendering, so the anchor is planted here and applied again at every render surface (§3 round report, §4 alerts, §5 final summary). Carry the two values for the whole session; do not re-read the config each round.
 
 ## 1. Scenario registration
 
@@ -41,7 +39,7 @@ After reading, print one line **Language-axes anchor**: `Language axes: conversa
 
 Infer from scenario description + `## Background processes` artifacts whether this monitoring target is:
 
-- **finite** — bounded work with a definable "done" state (chunk extraction, backtest run, training epoch loop, batch pipeline). Progress = `N / M (xx%)`; ETA = projected wall-clock to completion; "time remaining" framing
+- **finite** — bounded work with a definable "done" state (batch conversion job, backtest run, training epoch loop, batch pipeline). Progress = `N / M (xx%)`; ETA = projected wall-clock to completion; "time remaining" framing
 - **always-on** — open-ended daemon with no terminal "done" (live trading, news feed monitor, server, long-running orchestrator without target N). Progress = throughput over a windowed period (events/min, trades/hr); ETA = "next scheduled checkpoint / next milestone / next round-trip"; "time elapsed" framing replaces "time remaining"
 
 Default to `finite` when ambiguous; switch to `always-on` only when scenario explicitly indicates open-ended (`watch …`, `daemon`, `live`, `always-on`, no target N anywhere). Print one line: `task shape = finite | always-on` so the user can correct.
@@ -54,10 +52,11 @@ Inventory in the first round, then refresh each round:
 - Read `.pid` / `.json` progress files at the process-artifact paths from skills_config.md `## Background processes`
 - Tail the latest log file at the process-log paths from skills_config.md `## Background processes`
 - User-specified custom paths take precedence
+- Processes / directories outside the stated scenario → flag an anomaly in passing; they do not displace the primary scenario
 
 ## 3. Per-round report contents — 7-aspect framework
 
-> **Language (re-anchor — the primary user surface of this skill, re-read this directive at the top of EVERY round before rendering)**: the report block is user-facing → **all descriptive text renders in `conversation_language`** per `ai_context/skills_config.md §Language`. Step 2 just tailed English logs, English command lines, and English JSON progress files; that content occupies recency and will pull the report into English unless this anchor is re-applied each round. Per-surface split:
+> **Language (re-anchor — applies at the top of every round, before rendering)**: the report block is the main user surface of this skill → **all descriptive text renders in `conversation_language`** per `ai_context/skills_config.md §Language`. §2 just tailed English logs, command lines and JSON progress files; that content is the most recent thing in context and pulls the report into English unless the axis is re-applied each round. Per-surface split:
 >
 > - **`conversation_language`** — the Diagnosis verdict sentence and its recommendation, Anomaly-bucket descriptions, ETA / "sample insufficient" framing, weighting call-outs, stage labels you author, and any prose explaining a delta or a cause. These free-text fields are where drift bites hardest.
 > - **English regardless** — aspect names (`Time` / `State` / `Progress` / `Errors & retries` / `External constraints` / `Artifacts` / `Diagnosis` / `Anomalies`), state-machine values (`pending` / `running` / `done` / `failed` / `paused` / `retrying` / `waiting-on-resource` / `awaiting-user`), severity prefixes (`✓` / `⚠` / `✗`), timestamps, numeric values and their deltas, units, PIDs, file paths, line numbers, repair-lifecycle tokens (`L1` / `L2` / `L3`, `open` / `closed` / `half-open`).
@@ -107,29 +106,25 @@ The bucket expands into Diagnosis when it has content; when empty, collapse it o
 - **Topology shown by grouping** — table row hierarchy or indented list expresses lane → sublane → unit; never flatten when nesting exists
 - **Anomaly-triggered aspects stay hidden** when nominal — do not print `Resources: ✓ all nominal` every round; only surface when something fires
 - **Aspect is `applicable-only`** — if a category has no data (no external API → no External constraints row; no disk products → no Artifacts row), skip it; do not print empty placeholders
+- **Compact** — report what is new, changed or anomalous; do not restate unchanged background
 
 ## 4. Handling problems on discovery
 
-> **Language (re-anchor)**: diagnosis text, cause hypotheses, the "recommendation" line, and the high-priority alert body all render in `conversation_language`. Located log lines / error strings are quoted verbatim; the file paths, line numbers, and the `recommendation` / `executed` labels stay English.
+> **Language (re-anchor)**: diagnosis text, cause hypotheses, the "recommendation" line, and the body of a high-priority alert all render in `conversation_language`. Located log lines / error strings are quoted verbatim; file paths, line numbers, and the `recommendation` / `executed` labels stay English.
 
-- **Do not edit files, do not kill processes, do not restart**
+The read-only rule at the top governs this step — a problem is the moment it matters most.
+
 - Locate first: log line number, related work directory, affected schema / prompt / code files
 - Provide **information + recommendations**: what the error is, possible causes, recommended next step (retry / tune / switch strategy / observe first), labelled "recommendation" not "executed"
-- Severe errors (all processes dead / data corruption / infinite retries) → immediately break the regular reporting cadence, issue one high-priority alert separately, wait for user instruction
-- Act only with explicit user approval; otherwise continue read-only monitoring
+- Severe errors (all processes dead / data corruption / infinite retries) → break the regular reporting cadence at once, issue one high-priority alert on its own, wait for the user's instruction
+- Without explicit user approval, continue read-only monitoring
 
 ## 5. Loop cadence
 
-> **Language (re-anchor — the last user surface `/monitor` produces, and the one furthest from the Step 0 anchor in context)**: the "all processes finished" notice and the final summary (total runtime, final state, anomaly list observed this session) render in `conversation_language`. By this point the session has accumulated many rounds of English log output — re-read the §Language axis values before composing the summary. Structural tokens, timestamps, paths, and state-machine values stay English.
+> **Language (re-anchor — the last user surface `/monitor` produces, and the one furthest from the §0 anchor)**: the "all processes finished" notice and the final summary (total runtime, final state, anomalies observed this session) render in `conversation_language`. By now the session holds many rounds of English log output — re-read the two axis values before composing the summary (from `ai_context/skills_config.md §Language` when the §0 anchor line is no longer in view). Structural tokens, timestamps, paths, and state-machine values stay English.
 
 - Run a report immediately on the first round
 - Then one round every N minutes; stay quiet between rounds, do not flood the chat
 - User interrupt (question / instruction) → respond immediately, resume the cadence afterward
 - User says "stop" / "end monitoring" / `/stop` intent → halt and print a final summary (total runtime, final state, list of anomalies observed during this monitoring session)
 - All processes finished → proactively print "all processes finished" + final summary, halt the loop
-
-## Constraints
-
-- **Read-only**: no kill / restart / config change / log deletion / artifact mutation
-- Reports stay compact: report only new / changed / anomalous items, do not restate unchanged background
-- Processes / directories outside the stated scenario → flag anomalies in passing, but do not displace the primary scenario

@@ -8,46 +8,41 @@ description: Save the current AI conversation (or a user-specified slice) to log
 # /save-chat — Save the conversation to `logs/chats/` as HTML
 
 Save the current session's AI ↔ user conversation (or a user-specified slice) into
-`logs/chats/` as a **self-contained HTML** file: an **AI-authored summary header** (key
-topics / decisions, tables, bullets, optional inline-SVG diagram) above the **verbatim
-transcript**. The transcript is rendered by a bundled script straight from the session
-record on disk, so the AI re-emits **only the summary** — cost stays flat no matter how
-long the conversation is. After the write the skill **offers an opt-in commit** (via
-`<ask tool>`) of just the new file — it never invokes `/commit` and never pushes.
+`logs/chats/` as one HTML file: an **AI-authored summary header** (key topics / decisions,
+tables, bullets, optional inline-SVG diagram) above the **verbatim transcript**. After the
+write the skill **offers an opt-in commit** of just the new file (Step 5).
 
-## Progress reporting
+What holds throughout:
 
-> **Language**: progress-tool entries (`content` field) are user-facing — write them in `conversation_language` per `ai_context/skills_config.md §Language`. The `Step N:` prefix stays English (structural label); subtitle text after the colon translates to `conversation_language`.
+- **The transcript is rendered by the bundled script** straight from the session record on
+  disk — never typed or paraphrased by the model. The summary is the only content you
+  author, so cost stays flat however long the conversation is and the log cannot drift from
+  what was actually said. The one exception is the Step 1 **degrade** path (no reachable
+  transcript), which is hand-authored and says so.
+- **Self-contained output** — a single HTML file with inline CSS only; no external JS / CSS /
+  CDN, so it opens offline anywhere.
+- **Nothing else is touched** — the skill only creates a new file under `logs/chats/`; it
+  never edits earlier chat logs, code, docs, or `ai_context/`.
 
-The flow below is split into `## Step 0:` ~ `## Step 5:`.
+## Progress
 
-**Before entering Step 0**: call **<progress tool>** to pre-register all of Step 0 ~ Step 5 (one entry per step, `content` = `Step N: <sub-section title>`, `status` = `pending` for all). This is a hard requirement — **do not proceed without calling <progress tool>**.
+Track the steps so the run cannot lose its place:
 
-Each time you enter a step: call **<progress tool>** to flip the current step to `in_progress` (mark the previous step `completed` in the same call), then do the real work. **Do not skip the call across step boundaries**. Progress is rendered directly by the <progress tool> UI — **do not print `[/save-chat] Step N: ...` style progress lines in the conversation**.
+- **Runtime has a structured progress tool** (Claude Code `TodoWrite` / Task tools, Codex `update_plan`) → register Step 0 ~ Step 5 before starting (`Step N: <title>`, all `pending`); on entering a step mark it `in_progress` and the previous one `completed`; close the last one at the end. Entries are user-facing → `conversation_language` (`Step N:` stays English). Do not also print progress lines in chat.
+- **No such tool** → print one line `Step N: <title>` in `conversation_language` on entering each step. No checkbox block.
+- A skipped step is never silent: print `Step N skipped (reason: …)`.
 
-Skipping a step: call **<progress tool>** to mark the entry directly `completed`, and print one line `Step N skipped (reason: …)` in the conversation — "reason" is information the UI lacks, keep that line; do not silently skip.
+**<ask tool>**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes → list questions + options in the response and let the user answer in one pass.
 
-Final step completion: call **<progress tool>** to mark the last entry `completed`.
-
-**<progress tool> resolution**: Claude → `TodoWrite` (rendered as "Update Todos"); Codex → `update_plan`; other runtimes (no structured progress tool, e.g. Copilot agent mode) → maintain a markdown checkbox list in the response text as step state, rewriting the whole block on every state change. Semantic alignment: pre-register + flip state + mark complete.
-
-**<ask tool> resolution**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes (no structured ask tool, e.g. Codex / Copilot agent mode) → enumerate questions + options per question in the response text and let the user answer in one pass.
-
-**<script> resolution**: the bundled renderer is `${CLAUDE_PLUGIN_ROOT}/skills/save-chat/scripts/transcript_to_html.py` (run with `python3`). When `${CLAUDE_PLUGIN_ROOT}` is unset, fall back to the `skills/save-chat/scripts/` path under the installed plugin root.
+**<script>**: the bundled renderer `${CLAUDE_PLUGIN_ROOT}/skills/save-chat/scripts/transcript_to_html.py` (run with `python3`). When `${CLAUDE_PLUGIN_ROOT}` is unset, use the `skills/save-chat/scripts/` path under the installed plugin root.
 
 ## Step 0: Load skills_config
 
-`Read` `ai_context/skills_config.md`.
+Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-- File missing / any required section header missing → fail loudly: print the missing items + prompt to complete per plugin template, stop
-- Section content `(none)` or empty → skip the related step for that section (treat as N/A)
-- Section lists a concrete path that does not exist → fail loudly: report the drift, stop
+This skill uses: `## Timezone` (filename timestamp — run its `Command template`; when missing or failing use the fallback that section declares, `date '+%Y-%m-%d_%H%M%S'`), `## Language` (`content_language` for the summary and the commit message, `conversation_language` for everything shown to the user).
 
-This skill uses:
-`## Timezone` (the filename timestamp — run the `Command template`; on missing/failure use the §Timezone-declared fallback `date '+%Y-%m-%d_%H%M%S'`),
-`## Language` (drives the summary/commit-message `content_language` + user-facing `conversation_language`; the L1 directive at top already routes both buckets).
-
-The output directory is `logs/chats/` — a sibling of the `## Activity sources.Change logs.Path` parent (`logs/`). It is **auto-created** by the script; no dedicated config section.
+The output directory is `logs/chats/` — next to the change-log directory under `logs/` (`## Activity sources.Change logs.Path` parent). The script creates it; it has no config section of its own.
 
 ## Step 1: Resolve scope + locate the transcript
 
@@ -56,34 +51,34 @@ The output directory is `logs/chats/` — a sibling of the `## Activity sources.
 - empty → the whole current session
 - `last N` → the last N turns
 - a range (`#5-#20`, `5..20`, `from 5 to 20`) → that turn range
-- a semantic slice ("the part about X") → resolve to a **single contiguous** turn range (see `--list` below); if the topic is scattered, pick the enclosing range and note the widening in the wrap-up
+- a semantic slice ("the part about X") → a **single contiguous** turn range (found via `--list` below); when the topic is scattered, take the enclosing range and note the widening in the wrap-up
 
-**Locate** the transcript by running the `<script>` once with `--list` (it prints `index | role | preview` per turn and the resolved file name on stderr):
+**Locate** the transcript by running the `<script>` once with `--list` (prints `index | role | preview` per turn, and the resolved file name on stderr):
 
 ```
 python3 <script> --list
 ```
 
-The script resolves the file via `$CLAUDE_CODE_SESSION_ID` (→ `~/.claude/projects/<dir>/<id>.jsonl`), falling back to the newest transcript whose `cwd` matches the current directory. Use the `--list` output to (a) confirm the right session was picked, and (b) map a `last N` / semantic scope to concrete `--from` / `--to` indices.
+The script resolves the file through `$CLAUDE_CODE_SESSION_ID` (→ `~/.claude/projects/<dir>/<id>.jsonl`), falling back to the newest transcript whose `cwd` matches the current directory. Use the output to (a) confirm the right session was picked and (b) map a `last N` / semantic scope to concrete `--from` / `--to` indices.
 
-- **Confirm only when the resolution is ambiguous** — i.e. `$CLAUDE_CODE_SESSION_ID` was unset and the fallback matched more than the obvious file, OR the `--list` preview clearly does not match this conversation. Then ask via **<ask tool>** whether to proceed with the located file or supply an explicit `--transcript <path>`. When the env var resolved a single file that matches, do not ask.
-- **Degrade**: if the script exits with a locate error and you cannot supply `--transcript` (non-Claude runtime / no on-disk transcript / compacted-away history), fall back to **authoring the HTML by hand from context** — read `template.html`, fill `{{SUMMARY}}` + `{{TRANSCRIPT}}` yourself (omit tool calls, keep user/assistant text), write to `logs/chats/<timestamp>_<ai>_<slug>.html`. Note the degrade in the wrap-up.
+- **Ask only when the resolution is ambiguous** — `$CLAUDE_CODE_SESSION_ID` was unset and the fallback matched more than the obvious file, or the `--list` preview clearly is not this conversation. Then **<ask tool>**: proceed with the located file, or supply an explicit `--transcript <path>`. When the env var resolved a single matching file, do not ask.
+- **Degrade**: the script exits with a locate error and no `--transcript` can be supplied (non-Claude runtime / no on-disk transcript / history compacted away) → author the HTML by hand from context: read `template.html`, fill `{{SUMMARY}}` + `{{TRANSCRIPT}}` yourself (user / assistant text only, tool calls omitted), write to `logs/chats/<timestamp>_<ai>_<slug>.html`. Note the degrade in the wrap-up.
 
 ## Step 2: Author the summary fragment
 
-> **Language**: disk-bound — the summary fragment lands inside the HTML and is therefore `content_language` per `ai_context/skills_config.md §Language`. Code identifiers / file paths stay English. The transcript body is NOT authored here (the script renders it verbatim).
+> **Language**: the summary fragment lands inside the HTML → `content_language` per `ai_context/skills_config.md §Language`, even though it summarizes a conversation held in `conversation_language`. Code identifiers / file paths stay English. The transcript body is not authored here.
 
-Write a **concise** HTML fragment summarizing the conversation's core — this is the **only** content the AI emits, so keep it tight and high-signal:
+Write a **concise**, high-signal HTML fragment covering the core of the conversation:
 
 - A short lead paragraph (what this conversation was about).
 - A **key topics / decisions** `<table>` and/or `<ul>` bullets (decisions made, open questions, files touched).
-- Optionally a small **inline `<svg>`** diagram if it genuinely clarifies (timeline / flow) — keep it lightweight; do **not** reference external JS/CSS (the file must stay self-contained — no mermaid/CDN).
+- Optionally a small **inline `<svg>`** diagram when it genuinely clarifies (timeline / flow) — lightweight, and no external JS / CSS reference (no mermaid / CDN).
 
 Use only tags the template styles: `h2` / `h3` / `p` / `ul` / `ol` / `li` / `table` / `code` / `strong` / `a` / inline `svg`. Write the fragment to a temp file, e.g. `${TMPDIR:-/tmp}/save-chat-summary.html`.
 
 ## Step 3: Render via the script
 
-Compute the filename timestamp via `skills_config.md ## Timezone` (`Command template`; fallback per §Timezone). Pick:
+Compute the filename timestamp per `## Timezone` (Step 0). Pick:
 
 - `--ai` = the runtime family (`claude` under Claude Code; `codex` under Codex; etc.)
 - `--slug` = a short kebab-case English topic distilled from the conversation
@@ -99,39 +94,24 @@ python3 <script> \
   [--from <i>] [--to <j>]
 ```
 
-The script writes `logs/chats/<timestamp>_<ai>_<slug>.html` (auto-creating `logs/chats/`) and prints the path to stdout. It keeps only genuine user/assistant **text** turns — tool calls, tool results, thinking, `isMeta` injections, and sub-agent sidechains are dropped.
+The script writes `logs/chats/<timestamp>_<ai>_<slug>.html` (creating `logs/chats/` when needed) and prints the path to stdout. It keeps only genuine user / assistant **text** turns — tool calls, tool results, thinking, `isMeta` injections, and sub-agent sidechains are dropped.
 
 ## Step 4: Verify + report
 
-- Confirm the output file exists and is non-trivial (`wc -c`); if the body looks empty or the wrong session was captured, stop and report rather than committing a bad log.
-- Print one line: `✓ saved logs/chats/<file> (<N> turns<, range i–j if a subset>)`.
+- Confirm the output file exists and is non-trivial (`wc -c`). A body that looks empty, or the wrong session captured → stop and report instead of committing a bad log.
+- Print one line — the first user-facing output after the disk write, so the surrounding prose is in `conversation_language`: `✓ saved logs/chats/<file> (<N> turns<, range i–j if a subset>)`.
 
 ## Step 5: Commit offer (opt-in)
 
-> **Language**: user-facing — render the `<ask tool>` commit prompt + option labels and the final state line in `conversation_language` per `ai_context/skills_config.md §Language`. The commit message itself is disk-bound — author it in `content_language`. Structural tokens (`✓`, `git`, `docs(chats)`, file paths, short SHA) stay English regardless.
+> **Language**: the ask (question + option labels) and the closing line are user-facing → `conversation_language`; the commit message is disk-bound → `content_language`. `✓`, `git`, `docs(chats)`, file paths and the short SHA stay English.
 
-Ask via **<ask tool>** whether to commit:
-
-Question: `Commit logs/chats/<file> now?`
+**<ask tool>** — "Commit `logs/chats/<file>` now?"
 
 1. **Commit now** — stage and commit just the new HTML file
 2. **Don't commit** — leave it in the working tree
 
-**On "Commit now"**:
+**Commit now** → `git add logs/chats/<file>` — this one path only; never `git add -A`, never sweep unrelated working-tree changes. Then a plain `git commit` with a one-line conventional-commit message in `content_language`, e.g. `docs(chats): log <slug>`. No `--amend`, no `--no-verify`, no `--force`, **no push**, and **no `/commit` invocation** — this is a raw `git add` + `git commit`, not a delegation. Print `✓ committed <short-sha> <message>`.
 
-- Stage only the file this skill wrote: `git add logs/chats/<file>` — scope to that one path; do **not** `git add -A` / do not sweep unrelated working-tree changes.
-- Commit with a concise one-line message in `content_language`, conventional-commit style, e.g. `docs(chats): log <slug>`.
-- Plain `git commit` only: no `--amend`, no `--no-verify`, no `--force`, **no push**, and **do not invoke `/commit`** (this is a raw `git add` + `git commit`, not a delegation).
-- Print one line: `✓ committed <short-sha> <message>`.
+**Don't commit** → say the file is left uncommitted and that `/commit` will persist it.
 
-**On "Don't commit"**: print `Left uncommitted — run /commit to persist.` and stop.
-
-Do not enter `/go`, do not push.
-
-## Constraints
-
-- **Summary is the only AI-authored content** — the transcript body is rendered verbatim by the script from the on-disk session record; never hand-retype or paraphrase the transcript (that defeats the token budget and risks drift from what was actually said). The one exception is the Step 1 **degrade** path (no reachable transcript), which is explicitly hand-authored.
-- **Tool turns omitted** — tool calls, tool results, thinking, `isMeta` injections, and sub-agent sidechains are dropped; only genuine user/assistant text turns are kept.
-- **Self-contained output** — single HTML with inline CSS only; no external JS/CSS/CDN, so the file opens offline anywhere.
-- **Opt-in commit only / no push** — after the write, offer (via `<ask tool>`) a plain commit of just the new `logs/chats/` file; never `git add -A`, never `--amend` / `--no-verify` / `--force`, never push, never invoke `/commit`. On decline, persistence is delegated to `/commit`.
-- **Read-only on history** — `/save-chat` only creates a new file under `logs/chats/`; it never edits prior chat logs, code, docs, or `ai_context/`.
+Either way the skill ends here; it does not start `/go`.

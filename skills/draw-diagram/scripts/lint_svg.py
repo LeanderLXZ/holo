@@ -19,6 +19,10 @@ Checks (HIGH = a real geometry bug; MEDIUM = advisory, eyeball to confirm):
   4. edge-through-node (HIGH)  — no orthogonal edge segment crosses a non-endpoint node
   5. pure-black       (HIGH)   — no literal #000 / black / rgb(0,0,0) stroke/fill
 
+Nodes are the rects of the eight node roles: any class token starting with
+`role-`, plus the three roles whose class names lack that prefix
+(`data-rect` / `state-rect` / `callout-box`).
+
 Padding SYMMETRY is deliberately NOT linted (text + legend bounds can't be
 measured from coordinates alone) — it stays a visual-subagent judgement.
 Exit code: 0 if no HIGH findings, 1 if any HIGH. MEDIUM never fails the run.
@@ -33,6 +37,16 @@ ALIGN_TOL = 2       # loopback endpoint vs node center-x
 CLIP_TOL = 1        # how far outside the viewBox counts as clipped
 INTERIOR = 6        # shrink a node rect by this before the cross test
 ENTRY_MARGIN = 16   # an endpoint within this of a node = that node is an endpoint owner
+
+# Node roles whose class names do not carry the `role-` prefix.
+UNPREFIXED_NODE_CLASSES = {"data-rect", "state-rect", "callout-box"}
+
+
+def is_node(cls):
+    """True iff a rect's class marks one of the eight node roles."""
+    tokens = cls.split()
+    return any(t.startswith("role-") for t in tokens) \
+        or any(t in UNPREFIXED_NODE_CLASSES for t in tokens)
 
 
 def _floats(s):
@@ -252,7 +266,7 @@ def check_pure_black(svg, findings):
 
 def lint(svg_path):
     svg = Path(svg_path).read_text()
-    nodes = [r for r in parse_rects(svg) if "role-" in r["cls"]]
+    nodes = [r for r in parse_rects(svg) if is_node(r["cls"])]
     containers = [r for r in parse_rects(svg)
                   if "container" in r["cls"] or "stroke-dasharray" in r["cls"]]
     segs = parse_segments(svg)

@@ -3,7 +3,7 @@ name: go
 description: Heavyweight plan-to-ship path (PRE log → implement → verify → docs & alignment → review → ship) for multi-file / cross-file changes. Triggers: go / full /go / this change needs review / spans multiple modules / heavyweight landing.
 ---
 
-> **Language**: per `ai_context/skills_config.md §Language`. Surface → axis (read once; the per-step `> Language` reminders that used to repeat on every step are gone — inline re-anchors survive ONLY at the disk→user seams where drift actually bites):
+> **Language**: per `ai_context/skills_config.md §Language`.
 >
 > | Surface | Axis |
 > |---|---|
@@ -11,90 +11,76 @@ description: Heavyweight plan-to-ship path (PRE log → implement → verify →
 > | user-facing — chat prose, `<ask tool>` prompts + labels, progress entries, Strategy / findings / state lines | `conversation_language` |
 > | code identifiers, file paths, field names, frontmatter keys, structural prefixes (`Step N:` / `LOG:` / `PRE` / `POST` / `Status:` / `REVIEWED-*`), quoted tool stdout/stderr | stay English |
 >
-> Re-anchors are kept at: **Step 0** (Language-axes anchor line) · **Step 3** (verify report) · **Step 5** (review render + sub-agent injection) · **Step 6** (wrap-up) — these are the disk→user seams + sub-agent boundary. **Sub-agents do not inherit this config — whoever dispatches one MUST append the two axis values to its prompt.**
+> Late in a long run this block is far behind you, so the axis values are re-stated at **Step 0**, **Step 1**, **Step 5**, **Step 6** and the end of every sub-agent brief.
 
 # /go — heavyweight landing path
 
-Execute per the discussion above; if a step is N/A this round, say so explicitly ("skip Step X"). If `$ARGUMENTS` is present, it is the focus of this change.
+Execute per the discussion above. `$ARGUMENTS`, if present, is the focus of this change.
 
-The seven steps map one role each: **Step 0** work-location · **Step 1** PRE-log registration · **Step 2** implement · **Step 3** verify · **Step 4** docs-&-alignment maintenance · **Step 5** review · **Step 6** ship. Other skills cite these roles, not the numbers.
+Seven steps, one role each: **Step 0** work-location · **Step 1** PRE-log registration · **Step 2** implement · **Step 3** verify · **Step 4** docs-&-alignment maintenance · **Step 5** review · **Step 6** ship. Other skills cite these roles, not the numbers.
 
-## Progress reporting
+**The PRE log on disk is the anchor of the run.** After a context compaction, or when unsure what was planned, re-read it (and this file) before continuing.
 
-> Progress-tool entries (`content` field) are user-facing → `conversation_language` (the `Step N:` prefix stays English; subtitle after the colon translates). Same for sub-task entries `Step Na:` / `Step Nb:` / ….
+## Progress
 
-The flow below is split into `## Step 0:` ~ `## Step 6:`.
+Track the steps so a long run cannot lose its place:
 
-**Before entering Step 0**: call **<progress tool>** to pre-register Step 0 ~ Step 6 (one entry per step, `content` as `Step N: <sub-section title>`, all `status` = `pending`). This is a hard requirement — **do not proceed without calling <progress tool>**.
+- **Runtime has a structured progress tool** (Claude Code `TodoWrite` / Task tools, Codex `update_plan`) → register Step 0 ~ Step 6 before starting (`Step N: <title>`, all `pending`); on entering a step mark it `in_progress` and the previous one `completed`; close the last one at the end. Entries are user-facing → `conversation_language` (`Step N:` stays English). Do not also print progress lines in chat.
+- **No such tool** → print one line `Step N: <title>` in `conversation_language` on entering each step. No checkbox block.
+- A skipped step is never silent: print `Step N skipped (reason: …)`.
 
-On entering each step: call **<progress tool>** to flip the current step to `in_progress` (in the same call, mark the previous step `completed`), then do the actual work. **Do not skip the call when crossing steps.** Progress shows through the <progress tool> UI; **do not print progress lines like `[/go] Step N: ...` in the conversation**.
-
-Skipping a step: call **<progress tool>** to mark the entry `completed`, and print one line `Step N skipped (reason: …)` — the reason is information the UI lacks, so keep this line; do not silently skip.
-
-Final step done: call **<progress tool>** to mark the last entry `completed`.
-
-**Sub-tasks (optional, enable on demand)**: when a step's internal work is obviously several independent small tasks (e.g. Step 2 simultaneously changing schema / prompt / code / config blocks), upon entering that step you may **expand** `Step N: <title>` into `Step Na:` / `Step Nb:` / … (alphabetical, replacing the original entry in the same call), flipping state as sub-tasks progress. **Only the currently active step expands**; others stay collapsed. Once its sub-tasks are all `completed`, **on entering the next step fold them back into one** `Step N: <title>` `status=completed`. UI is always "current step fine-grained + others collapsed". Do not nest a second layer (no `2a-1`).
-
-**<progress tool> resolution**: Claude → `TodoWrite` (rendered as "Update Todos"); Codex → `update_plan`; other runtimes (no structured progress tool, e.g. Copilot agent mode) → maintain a markdown checkbox list in the response text, rewriting the whole block before each state change. Semantic alignment: pre-register + flip state + mark complete (incl. sub-task expand / fold-back).
-
-**<ask tool> resolution**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes → enumerate questions + options in the response text and let the user answer in one pass (still max 4 per batch).
+**<ask tool>**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes → list questions + options in the response and let the user answer in one pass.
 
 ## Step 0: Setup — load config + lock work location
 
-> User-facing — render the `<ask tool>` prompts, option labels, the Strategy line, and the Language-axes anchor line in `conversation_language`. Structural prefixes (`Strategy:` / `Language axes:`) lead the line; axis values are echoed verbatim from §Language.
+**0a — Load skills config.** Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-**0a — Load skills config.** `Read` `ai_context/skills_config.md`.
+This skill uses `## Background processes`, `## Do-not-commit paths`, `## Timezone`, `## Sensitive content placeholder rules`, `## Data contract directories` and `## Activity sources`, each named where a step uses it.
 
-- File missing / any section header missing → fail loudly: print the missing items + prompt to complete per plugin template, stop.
-- Section content `(none)` or empty → skip the related steps for that section (treat as N/A).
-- Section lists a concrete path but it does not exist → fail loudly: report the drift, stop, wait for the user to fix.
+**0b — Lock the work location.** Contract of `/go`: **Step 0 asks once** (work location, plus an extra check if any); **Steps 1–5 never ask mid-run**; **Step 6** may ask once more (worktree follow-up). `/go` never switches branch on its own — that is the user's pick here.
 
-This skill uses: `## Background processes` (0b dirty-question process detection), `## Do-not-commit paths` (Step 6 commit scan), `## Timezone` (Step 1 / Step 6 timestamps), `## Sensitive content placeholder rules` (Step 4 / Step 5), `## Data contract directories` (Step 3 / Step 5 contract scan).
+- `git branch --show-current` → current branch `<X>`; `git status --porcelain` → clean / dirty; probe per `## Background processes`. Merge into one line `<dirty summary / associated process P>`.
+- **Orphan-stash probe**: `git stash list | grep -F "/go autostash"` → `<stash-orphan-count>` (default 0).
+- **<ask tool>**, one call (prompts + labels in `conversation_language`): the work-location question (options by clean / dirty), plus the extra-check question below when there is one.
 
-**0b — Lock the work location.** The `/go` git contract: **Step 0 asks once** (work location); **Steps 1–5 never ask mid-run**; **Step 6** decides whether to ask once more (worktree follow-up / stash pop). `/go` does not implicitly "switch to main first" — branch switching / worktree launch is the user's explicit pick here.
+**Clean path** (working tree clean, no associated processes) — "Current branch is `<X>`. Please choose `/go`'s work location."
 
-- `git branch --show-current` → current branch `<X>`; `git status --porcelain` → clean / dirty; probe per `## Background processes` (pgrep patterns + artifact paths; skip when empty). Merge the dirty summary + associated processes into one line `<dirty summary / associated process P>`.
-- **Orphan-stash probe** (before either question): `git stash list | grep -F "/go autostash"` to count earlier `/go` autostash entries still on the stack. Non-zero means a previous `/go` crashed between Step 1 and Step 6 (no pop); pushing another autostash on top makes the stack ambiguous. Carry as `<stash-orphan-count>` (default 0).
-- **<ask tool>** one question, different option sets for clean / dirty:
-
-**Clean path** (working tree clean, no associated processes) — Question: "Current branch is `<X>`. Please choose `/go`'s work location."
-
-1. **Execute in place on current branch `<X>` (recommended)** — stay on `<X>`; edits / PRE log / commit all land there.
-2. **Switch to a specified branch then execute** — branch name required; uses `git checkout` (not worktree): local branch exists → `git checkout`; else ask base branch then `git checkout -b <branch> <base>`.
+1. **Execute in place on current branch `<X>` (recommended)** — edits / PRE log / commit all land on `<X>`.
+2. **Switch to a specified branch then execute** — branch name required; `git checkout`, not a worktree (follow-up below).
 3. **Execute in a separate worktree** — branch name required; enters worktree follow-up.
 
-**Dirty path** (working tree dirty or associated process) — Question: "Current branch is `<X>`; working tree detected `<dirty summary / associated process P>`. Please choose how to handle it." When `<stash-orphan-count>` > 0, prepend: `⚠️ Detected <stash-orphan-count> existing "/go autostash" entr(y/ies) from a previous crashed run; consider \`git stash drop\` / \`git stash pop\` before re-stashing (option 4 pushes another on top).`
+**Dirty path** (working tree dirty or associated process) — "Current branch is `<X>`; working tree detected `<dirty summary / associated process P>`. Please choose how to handle it." When `<stash-orphan-count>` > 0, prepend: `⚠️ Detected <stash-orphan-count> existing "/go autostash" entr(y/ies) from a previous crashed run; consider \`git stash drop\` / \`git stash pop\` before re-stashing (option 4 pushes another on top).`
 
-1. **Commit current WIP progress, then execute `/go` (recommended)** — reuse the `/commit` Step 1–3 scan contract (do-not-commit paths + untracked files + large-file fallback; **does not bypass** Step 6 safety checks) for one WIP commit (default `wip: <X> snapshot before /go`, subject overridable by `$ARGUMENTS`), then stay on `<X>`.
-2. **Execute `/go` directly without handling** — uncommitted changes commit together with this change (user confirms intended).
-3. **Execute in a separate worktree** — branch name required; enters worktree follow-up (worktree and current dirty tree do not interfere).
-4. **Stash current changes (`git stash`) then execute `/go`** — `git stash push -u -m "/go autostash <X>"`, stay on `<X>`; Step 6 auto `git stash pop`. When `<stash-orphan-count>` > 0 the label gains a `(WARN: <N> orphan autostash already on stack)` suffix.
+1. **Commit current WIP progress, then execute `/go` (recommended)** — one WIP commit under `/commit`'s safety-net scan (Step 6's own scan still runs later). Default subject `wip: <X> snapshot before /go`, overridable by `$ARGUMENTS`. Stay on `<X>`.
+2. **Execute `/go` directly without handling** — the uncommitted changes commit together with this change (user confirms intended).
+3. **Execute in a separate worktree** — branch name required; enters worktree follow-up.
+4. **Stash current changes (`git stash`) then execute `/go`** — `git stash push -u -m "/go autostash <X>"`, stay on `<X>`; Step 6 pops it. When `<stash-orphan-count>` > 0 the label gains a `(WARN: <N> orphan autostash already on stack)` suffix.
 
 **Worktree follow-up (Clean opt 3 / Dirty opt 3)** — ask: "Which branch should the worktree check out? Provide the branch name."
-- Branch exists locally → `git worktree add ../<repo>-<branch> <branch>`; edits / PRE log / commit under that path.
+- Branch exists locally → `git worktree add ../<repo>-<branch> <branch>`; edits / PRE log / commit go under that path.
 - Branch does not exist → ask "Branch `<branch>` does not exist. Provide the base branch (default = `<X>`)", then `git worktree add -b <branch> ../<repo>-<branch> <base>`.
-- Path conflict (directory exists) → stop and report; let the user decide.
+- Target directory exists → stop and report.
 
-**Switch-branch follow-up (Clean opt 2)** — same "branch name → ask base if absent" flow, but `git checkout` / `git checkout -b <branch> <base>`, no worktree. Clean-path only — switching on a dirty tree pollutes it; use Dirty opt 1 / 4 first.
+**Switch-branch follow-up (Clean opt 2)** — same "branch name → ask base if absent" flow with `git checkout` / `git checkout -b <branch> <base>`. Clean path only (a dirty tree would come along).
 
-After selecting, print **two declaration lines**:
-- **Strategy line**: `Strategy: <chosen path>` (e.g. `current branch develop in place` / `switch to feature/x in place` / `../holo-main worktree isolation (branch=main)` / `WIP commit then stay on develop` / `stash then stay on develop (Step 6 auto pop)`). Natural-language portion translates; `Strategy:` leads.
-- **Language-axes anchor line**: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)` — axis values verbatim from §Language; bracketed source stays English. A deliberate high-salience anchor planted before Steps 1–6 accumulate context.
+**Extra-check question** (same call; only when the plan already points to an **extra check** — beyond the done-criteria: old-versus-new comparison, replay, mutation test, benchmark, full-suite re-run): what it runs, why, rough cost; options **Run it in Step 3** / **Skip it**, your recommendation first. Run → it joins the PRE "Validation criteria".
 
-If `git checkout` / `git worktree add` / WIP commit / `git stash` fails → stop and report, wait for the user. **No further questioning after Step 0** until the end of Step 6.
+After the choice, print **two lines** in `conversation_language` (the prefixes stay English and lead the line):
+- `Strategy: <chosen path>` — e.g. `stash then stay on develop (Step 6 auto pop)`.
+- `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)` — values verbatim.
+
+If `git checkout` / `git worktree add` / the WIP commit / `git stash` fails → stop and report.
 
 ## Step 1: PRE log registration (register before acting)
 
-> **Cross-skill protocol ownership**: this Step defines the PRE log template (section names, `Status: PRE` token, the `## Background / Trigger` / `## Conclusion and decisions` / `## Planned action list` / `## Validation criteria` / `## Execution deviations` subsection set) — consumed by `/post-check`'s intent-baseline read. Renaming any subsection, the `Status` token, or the header structure requires a lockstep edit in `/post-check` per `ai_context/conventions.md §Cross-File Alignment` (row: "PRE/POST/REVIEW change-log protocol"). `/recent-activity` reads only the file head 25 lines and is heading-insensitive — not a lockstep consumer.
+> **Protocol owner**: this step defines the PRE template — header fields, the `Status: PRE` token, the five section names below. `/post-check` reads them as its intent baseline; renaming any needs the lockstep edit in `ai_context/conventions.md §Cross-File Alignment` (row "PRE/POST/REVIEW change-log protocol").
 
-> **Language**: the PRE log is a disk artifact → `content_language`, even though its `## Background / Trigger` / `## Conclusion and decisions` paraphrase a `conversation_language` discussion (translate the gist; don't carry the discussion's language over). The `LOG:` echo line is user-facing.
+> **Language**: the PRE log is a disk artifact → `content_language`, even though `## Background / Trigger` and `## Conclusion and decisions` paraphrase a discussion held in `conversation_language`. Translate the gist; do not carry the discussion's language over. The `LOG:` echo line is user-facing.
 
-**Before any code / schema / prompt / docs / ai_context / skill change**, create this round's log file and write the PRE section. This is the intent baseline for `/post-check` and the anti-drift anchor for Step 5; mandatory.
+**No PRE log → no file changes.** Before touching any code / schema / prompt / docs / ai_context / skill file, create this round's log file and write the PRE section — the intent baseline for `/post-check` and the anchor you re-read in Step 5. If the write fails, stop and report; do not enter Step 2.
 
-- Filename: `<change_logs_path>/<filename pattern with slug substituted>` — `<change_logs_path>` is `## Activity sources.Change logs.Path` and the pattern is `.Filename time pattern` (defaults: `logs/change_logs/` + `{YYYY-MM-DD}_{HHMMSS}_{slug}.md`). HHMMSS per the `## Timezone` command template; if §Timezone is missing / fails, use its declared fallback (system-tz `date '+%Y-%m-%d_%H%M%S'`). slug = semantic short English name.
-- Echo the path back: one line `LOG: logs/change_logs/...md` (label `LOG:` stays English) for later `/post-check` reference.
-
-The PRE section must contain:
+- Filename: `<## Activity sources.Change logs.Path>/<.Filename time pattern with slug substituted>` (defaults: `logs/change_logs/` + `{YYYY-MM-DD}_{HHMMSS}_{slug}.md`). Timestamp per the `## Timezone` command template, or its declared fallback when missing. slug = short semantic English name.
+- Echo one line: `LOG: logs/change_logs/...md`.
 
 ```markdown
 # {slug}
@@ -115,95 +101,87 @@ The PRE section must contain:
 - ...
 
 ## Validation criteria
-- [ ] {e.g. Import has no error}
-- [ ] {e.g. data contract validation passes}
-- [ ] {e.g. grep residue = 0}
+- [ ] {a check that decides whether this change is done}
 - ...
 
 ## Execution deviations
 (append during execution; write "none" if no deviation)
 ```
 
-Write the PRE section, then **enter Step 2**. If the PRE log write fails (IO error, path not writable, disk full, permission denied) → **stop and report; do not enter Step 2**. `ai_context/conventions.md` §Logging "No PRE log → do not start modifying files" is the operative invariant — a failed write means no PRE log exists.
+**Validation criteria are the done-criteria, not a wish list.** List the concrete, executable checks without which this change could not be called done (at least one; e.g. `import has no error` / `grep residue = 0` / `smoke X passes`) — and nothing else: Step 3 runs every item, so each extra one is cost. An extra check is listed only when the user approved it at Step 0; one that comes up later follows Step 3.
 
 ## Step 2: Implement code / schema / prompt / config
 
-Change schema, prompt template, architecture code, config per the discussion.
+Change schema, prompt, code, config per the discussion.
 
-- **First confirm the PRE "Validation criteria" has ≥ 1 concrete executable item** (e.g. `import has no error` / `grep residue = 0` / `smoke X passes`; not vague "as long as it works"); if vague → add concrete ones now. Step 3 runs exactly this list.
-- Consult the Cross-File Alignment table in `ai_context/conventions.md` to list linked files (skip if the table does not exist; judge by intuition).
-- **Do not stream-edit across files.** If mid-implementation you sense a doc / sibling file also needs changing, append it to the PRE log's **Execution deviations** and handle it in Step 4 — do not chase it now (that is how drift starts).
+- Consult the Cross-File Alignment table in `ai_context/conventions.md` (when present) to list linked files up front.
+- A doc or sibling file you notice mid-implementation goes into the PRE log's **Execution deviations** and is handled in Step 4. Chasing it now is how a change drifts.
 
-## Step 3: Verify (adaptive — smoke + data contract)
+## Step 3: Verify
 
-> User-facing — render the pass/fail report in `conversation_language`. Quoted tool stdout/stderr stays verbatim; structural labels (`PASS:` / `FAIL:`) stay English.
+Run the checks declared in the PRE "Validation criteria" — each one, none silently dropped or substituted. Then, by what the diff requires:
 
-**Read the PRE "Validation criteria" section first** and run exactly those declared checks — do not silently drop or substitute one (this keeps the verification guarantee honest). Then scale to what actually changed:
+- **Nothing beyond the PRE criteria** when the diff touches **no executable code AND no data-contract file** (pure docs / ai_context / prompt-text / comments) → print `Step 3: PRE criteria only — no executable / data-contract change this round`. The criterion is the diff's file types, not a sense that it looks safe.
+- **Executable code changed** → import check + smoke the touched code paths.
+- **Diff touches `## Data contract directories`** (skip when `(none)`) → run the project's contract validator once.
 
-- **Skip the whole step** when this round's diff touches **no executable code AND no data-contract file** (pure docs / ai_context / prompt-text / comments) → print `Step 3 skipped: no executable / data-contract change this round`. The skip criterion is the **file types in the diff** (objective), not a subjective "looks safe".
-- **Executable code changed** → import check + smoke the key functions / touched code paths.
-- **Diff touches `## Data contract directories`** (skip when `(none)`) → run the project's contract validator once (JSON Schema → `jsonschema` / `ajv`; OpenAPI → `openapi-spec-validator` / `redocly lint`; proto → `protoc --lint_out`; pydantic → import + `model_rebuild()`; SQL DDL → migration dry-run).
+**An extra check that comes up mid-run** may run unasked if it answers a specific question this run raised (a failure, an anomaly, a result contradicting the plan, a concrete risk you spotted — not a routine "to be safe" re-check), stays targeted (affected cases or a sample, not the whole suite), touches nothing outside the working tree, and such checks stay small next to the change — minutes, not hours. Sub-agents you dispatch included. Log each under "Execution deviations" (what, why, result); a larger one is proposed in the Step 6 wrap-up.
 
-Fix errors immediately. Each PRE Validation-criteria item ends this step either checked (passed) or explicitly marked blocked with cause — carried into Step 6's POST "Validation results".
+Fix failures immediately, then **re-run only the items that failed** — not the whole list. Every PRE criterion ends this step either checked or marked blocked with its cause; both carry into Step 6's "Validation results". Report pass / fail to the user in `conversation_language` (quoted tool output stays verbatim; `PASS:` / `FAIL:` stay English).
 
-## Step 4: Docs & alignment (durable docs + cross-file alignment + maintenance)
+## Step 4: Docs & alignment (durable record of what was built)
 
-> **Compactness** (ai_context writes): shorter beats longer; each entry is a summary, not a dump; ≤ 5 lines / entry, push detail to `docs/<topic>.md` / schemas / docstrings; never sacrifice accuracy for length; do not touch content unrelated to this edit.
+Record what was **actually built** (docs follow implementation).
 
-Implementation (Step 2) is done — now land the durable record of what was **actually built**, then verify nothing downstream drifted. **Author first, then align in the same step** (no separate pre-implementation authoring pass: docs follow implementation). Findings discovered here that need fresh design prose get written here; findings that need re-discussion go to Step 5's "suggest registering" list, not here.
+**Done-criterion — `ai_context/` is true and complete for this change before the commit.** It is the memory every later session starts from: a durable fact this change added is recorded there, and a statement it made false is corrected, in this round. A fresh session reading only `ai_context/` must not be misled about anything this change touched. Step 5 checks this.
 
-**Author durable docs** (filter by scope actually touched; do not blindly run all):
-- **`docs/requirements.md` + `ai_context/requirements.md`** (paired, lockstep): user-visible functional contract / acceptance criteria / boundary changes.
-- **`docs/architecture/` + `ai_context/architecture.md`** (paired, lockstep): new module / interface / state machine / call-graph change / branch strategy / workflow contract / entry point.
-- **`ai_context/decisions.md` + `docs/decisions.md`** (paired, lockstep): durable decisions this round (decision = "why"; architecture / requirements = "what" — add both when a trigger word above is hit). Entry criterion: record only a genuinely contested decision a future reader might re-propose. **Before appending, run the lifecycle check**: does this round overturn an existing `#N`? → **supersede in place** (replace the entry's content in BOTH files, number stays; if the old approach was actually tried and reverted, keep a half-line `(tried X, reverted, see log)` trace in the archive entry). Did this round kill an entry's whole topic, with the evidence already in this round's context? → prune it from both files (gap stays). Only a genuinely new decision appends: index gets 1–2 lines (statement + `→ docs/decisions.md #N`), archive gets the full entry (statement + rationale + boundary + source pointer) under the same number and section. Full-scan prune stays `/compress-ai-context`'s job — do not sweep beyond this round's evidence.
-- **Prompt sources** (`## Activity sources.Prompt sources.Path`; skip `(none)`): prompt behavior / template changes.
-- **`README.md`**: only on directory / entry-point / startup change.
-- Authoring constraints: replace real content per `## Sensitive content placeholder rules` (skip when empty); write the current design only — no "old / legacy / deprecated / formerly".
+What to update (by what this change actually touched):
 
-**Cross-file alignment** (consult the Cross-File Alignment table in `ai_context/conventions.md`; if absent, judge by the files touched in Step 2 / Step 4) — check schema / prompt / code / docs / ai_context / README consistency across:
-- field names / params / return values / state values / error codes
-- flow descriptions / state machines / gating timing
-- terminology / concept naming
+- **`ai_context/requirements.md` / `architecture.md`** and their long-form sources `docs/requirements.md` / `docs/architecture/`: user-visible contract, acceptance criteria, boundaries → requirements; module / interface / state machine / call graph / entry point / workflow contract → architecture. Both layers hold the fact, so both get the change; put the detail in `docs/`, the summary in `ai_context/`.
+- **`ai_context/decisions.md` + `docs/decisions.md`** — one pair, same `#N`, always changed together. Record only a decision that was genuinely contested and might be re-proposed. Per `ai_context/decisions.md §Format`: overturns an existing `#N` → supersede in place in both; kills an entry's whole topic (evidence in this round) → prune from both; else append index line + archive entry. Full-scan pruning is `/compress-ai-context`'s job.
+- **`ai_context/handoff.md`** — `§Current State` cells, `§Next Steps` rows, `§What The User Cares About`, when this change moved any of them.
+- **Linked files from the Cross-File Alignment table** and the Step 2 deviations list.
+- **Prompt sources** (`## Activity sources.Prompt sources.Path`; skip `(none)`) on prompt behavior change; **`README.md`** only on directory / entry-point / startup change.
+- **`docs/todo_list.md`** — entries this change completed move wholesale to `## Completed` in the archived TODO list (`## Activity sources.Archived TODO list.Path`): title + completion form + one-line summary + this round's log link; then refresh the `## Index` per the File guide. Only entries this change produced or completed; review findings are not registered here.
 
-A file that should have synced but did not → fix as a gap-fix (one or two lines in place; a whole rewritten paragraph is authoring, do it here too).
+**Proportion**: edit an entry because its content changes, not because its pair was touched. An entry that is still accurate stays exactly as it is — no re-phrasing.
 
-**ai_context durable maintenance**: `handoff.md §Current State` (cell updates: Project Stage / What Exists / Current Gaps / Rules In Effect) · `§Next Steps` (new High / Medium / Later rows) · `§What The User Cares About` (new preference / taste rule).
+Authoring: follow the MAINTENANCE block atop each `ai_context/` file (compact entries; current design only — no "old / legacy / deprecated / formerly"); replace real content per `## Sensitive content placeholder rules` (skip when empty). A finding that needs re-discussion goes to Step 5's "suggest registering" list.
 
-**todo_list maintenance**: completed entries this round → **move wholesale to the `## Completed` section of the archived TODO list** (`## Activity sources.Archived TODO list.Path`) — slimmed: title + completion form + 1-line summary + this round's log link; then **refresh the top `## Index`** of `docs/todo_list.md` (the `/todo` skill reads only the index). ⚠️ Maintain only entries this change directly produced / completed; Step 5 review findings do **not** register here.
+## Step 5: Review (once, sized by risk)
 
-## Step 5: Review (adaptive — scale to change size)
+> **Language anchor reset**: Step 4 just wrote `content_language` text and sub-agent reports may come back in English. Before rendering anything to the user in this step, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language. Findings and the suggest-list are user-facing → `conversation_language` (labels `file:` / `line:` / `suggest segment:` stay English). An in-place fix follows the edited file's `content_language`.
 
-> Disk-bound — an in-place finding fix follows the edited file's `content_language` rules. User-facing — render the "suggest registering to todo_list" chat list in `conversation_language` (structural labels `file:` / `line:` / `suggest segment:` stay English; only the summary prose translates).
->
-> **Language anchor reset (render-time)**: before emitting the suggest-list, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language. Step 4 just wrote `content_language`-bound edits; this refreshes recency at the USER-facing render so listed items stay in `conversation_language` even when sub-agent reports return English-phrased findings.
+**Re-read the PRE log first.** After Steps 2–4 you have drifted from the original intent; recalibrate, and confirm you did what was planned, no more.
 
-**Re-read the PRE log first** (Conclusion and decisions / Planned action list / Validation criteria) — after Steps 2–4's editing context you have drifted from original intent; recalibrate before scanning. Anti-over-engineering check: confirm you did **what was planned, no more**.
+**What one review covers**:
 
-**Two review dimensions** (the old four lines fold in as checklists — nothing dropped):
+1. **Code** — the changed code plus its callers / callees / importers / shared state: wiring still coherent (names, params, return values, state machines, gates) and correct (boundaries, null, exception paths, concurrency, retry / rollback, swallowed errors; data-loss / security / performance regressions).
+2. **Surface** — `ai_context/` / `docs/` / `## Data contract directories` / prompt sources / README / directory structure / committed examples (skip `(none)` sections): the Step 4 done-criterion holds; every linked file agrees with the change on names, flows, states and terminology; no residual old descriptions or `old / legacy / deprecated / formerly` wording; no `## Sensitive content placeholder rules` violation; renamed paths traced to every reference.
 
-1. **Code dimension** — changed code + its upstream / downstream (callers / callees / importers / shared state / shared data flow). Checks BOTH **wiring** (field names / params / return values / state machines / gates still coherent; imports run) AND **correctness** (boundary conditions, null / None, exception paths, concurrency, retry / rollback, error handling hiding bugs; data-loss / security / performance regressions; missed state-machine / gate / invariant branches). One reviewer reviews a file-group fully — wiring and correctness together, the way a human reads a file.
-2. **Surface dimension** — `ai_context/` / `docs/` / `## Data contract directories` (skip `(none)`) / prompt-sources path (skip `(none)`) / README / directory structure / committed example artifacts. Checks: descriptions consistent with this change; residual old descriptions / fields / flows; `## Sensitive content placeholder rules` violations; `old / legacy / deprecated / formerly` wording; if filenames / directories changed, trace all reference points.
+**How to run it — decide by the work, not by the file count**:
 
-**Scale the fan-out to the change size** (do not always spawn the max):
-- **Small** (≤ 2 files, no data contract, no cross-module spread) → a single serial inline pass covering both dimensions; **no sub-agents**.
-- **Medium** → one sub-agent per dimension (2 in parallel).
-- **Large** → **shard the Code dimension by file-group** across N sub-agents (each does wiring + correctness on its shard); Surface usually stays one. Scale by sharding files, **not** by adding more dimensions.
+- **Risk.** A change touching a data contract, an irreversible operation, concurrency, security or cross-module state earns an independent reviewer even at two files. A fifteen-file mechanical rename does not; a residue grep settles it.
+- **Independence.** A sub-agent starts fresh and is not anchored on how you just implemented the change — that is its value on a risky one. Code and Surface share little context, so they parallelise cleanly.
+- **Speed.** Sharding Code across several sub-agents pays off only when each shard outweighs the cost of spawning and briefing it.
+- Small and low-risk → one inline pass over both dimensions, no sub-agents.
 
-> **Each dispatched sub-agent** must (a) read the PRE log's PRE section before scanning — stuff the `LOG:` path into its prompt and require it; independent context drifts otherwise — and (b) carry the language axes appended at the **end** of its prompt (recency-favorable; sub-agents just read English source, so the directive needs recency over the scanned content): "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`; both from `ai_context/skills_config.md §Language`."
+Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify a finding yourself by reading the lines it cites); **two reviewers on the same files and dimension**; **a second review round after fixes** (re-check only the spots you fixed, inline).
 
-**Findings handling** (issues here do NOT get written directly into `docs/todo_list.md`):
-- **One-line fixes** (typo, missed placeholder, missing import, obvious slip, single dangling reference) → **fix on the spot**, no tail.
-- **Bigger / cross-scope / need re-discussion / outside this round's intent** → **do not write into `docs/todo_list.md` yourself**; list a "**suggest registering to todo_list**" block in chat, each entry with file + line, issue summary, suggested segment. The user decides; then `/todo-add` or the next `/go` lands it — avoid polluting todo_list history with findings outside this round's intent.
+> **Every sub-agent brief ends with**: (a) the `LOG:` path and "read the PRE section first"; (b) "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`"; (c) the `ai_context/` files it needs — it does not read the whole folder. Model and effort per `CLAUDE.md` / `AGENTS.md` §Delegation, never above your own: correctness review inherits yours; Surface consistency can go one tier down; residue scans take the smallest.
+
+**Findings**:
+- **Small and worth fixing** (typo, missed placeholder, dangling reference) → fix on the spot.
+- **Not worth fixing** → say so in one sentence in total; do not enumerate trivia.
+- **Bigger / cross-scope / needs re-discussion / outside this round's intent** → do not write `docs/todo_list.md` yourself; list a "**suggest registering to todo_list**" block in chat (file + line, summary, suggested segment). The user decides; `/todo-add` or the next `/go` lands it.
 
 ## Step 6: Ship — POST log + commit + wrap-up
 
-> **Cross-skill protocol ownership**: this Step defines the POST template (`## Landed changes` / `## Diff from plan` / `## Validation results` / `## Completed` subsection set) and the `Status: DONE | BLOCKED` transition from `PRE`. Consumed by `/post-check` (REVIEW append — expects the POST section to exist and reads `Status` to decide the `REVIEWED-*` flip). Renaming any subsection, the `Status` tokens, or the `Completed` block requires a lockstep edit in `/post-check` per `ai_context/conventions.md §Cross-File Alignment` (row: "PRE/POST/REVIEW change-log protocol").
+> **Protocol owner**: this step defines the POST template — the four section names below and the `Status: DONE | BLOCKED` transition from `PRE`. `/post-check` reads them and appends its `REVIEWED-*` state; same lockstep row as Step 1.
 >
-> Disk-bound POST log + commit message use `content_language`. User-facing wrap-up `<ask tool>` prompt / final state line / `stash popped` confirmation use `conversation_language` (structural `stash` / `worktree` / `HEAD` stay English).
->
-> **Language anchor reset (render-time)**: before the wrap-up prose / `<ask tool>` prompt / final state line, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language. Steps just wrote `content_language`-bound disk artifacts; this refreshes recency at the last USER-facing surface `/go` produces.
+> **Language**: POST log + commit message → `content_language`. Then, before the wrap-up prose / `<ask tool>` prompt / final state line, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language — this is the last user-facing output of the run and it follows a disk write. Wrap-up text → `conversation_language` (`stash` / `worktree` / `HEAD` stay English).
 
-**6a — POST log.** Append the POST section to **the same log file Step 1 created** (do not create a new file):
+**6a — POST log.** Append to **the same file Step 1 created**:
 
 ```markdown
 <!-- POST phase fills in -->
@@ -224,18 +202,17 @@ A file that should have synced but did not → fix as a gap-fix (one or two line
 - **Finished**: {timestamp per `## Timezone`, same timezone as PRE Started}
 ```
 
-**6b — Commit.** Step 0 locked the work location; the commit **lands on the branch selected there**.
-- `git status` shows only this change; scan per `## Do-not-commit paths` + (`.gitignore` + `ai_context/conventions.md`) as fallback.
-- Message style aligned with `git log --oneline -10`.
-- **This change + PRE/POST log file are one commit** — not split into `<slug>: ...` + `log(<slug>): ...`.
-- After commit, `git status` confirms clean.
-- **Worktree path**: commit runs inside the worktree; **do not auto-clean** it (cleanup is 6c). `/go` stays at the Step-0 location, never switches back behind the user's back.
+**6b — Commit** on the branch Step 0 locked.
+- `git status` shows only this change; scan per `## Do-not-commit paths` (fallback: `.gitignore` + `ai_context/conventions.md`).
+- Message style per `git log --oneline -10`.
+- **The change and its PRE/POST log file are one commit**; afterwards `git status` is clean.
+- Worktree path: commit inside the worktree; cleanup is 6c's question.
 
-**6c — Wrap-up** (stash pop + worktree follow-up). `/go` no longer fans out to other branches — cross-branch sync is `/forward`, invoked explicitly afterward. Handle per the Step-0 path:
-- **Clean opt 1 / Clean opt 2 / Dirty opt 1 / Dirty opt 2** → no leftover state; print "`/go` complete; currently on `<branch>`; commit landed. For sync to other branches, use `/forward`", **no questioning**, end.
-- **Dirty opt 4 (stash)** → on source branch `<X>`, auto `git stash pop`. pop failure (conflict / stash lost) → stop and report; on success print `stash popped and restored`, **no questioning**, end.
+**6c — Wrap-up**, by the Step 0 path. `/go` does not fan out to other branches and does not switch back to any "main branch".
+- **Clean opt 1 / Clean opt 2 / Dirty opt 1 / Dirty opt 2** → nothing left; no question.
+- **Dirty opt 4 (stash)** → on `<X>`, `git stash pop`. Failure (conflict / stash lost) → stop and report; success → print `stash popped and restored`; no question.
 - **Clean opt 3 / Dirty opt 3 (worktree)** → **<ask tool>** once: "`/go` complete; this commit landed on `<branch>`. How to handle worktree `../<path>`?"
-  1. **Keep worktree (recommended — convenient for continued work)** — leave it; print the worktree path for next time.
-  2. **Clean up immediately (`git worktree remove`)** — run `git worktree remove ../<path>` from the source repo root; the commit landed on the branch ref, so removing the directory loses nothing. Failure due to dirty files → stop and report (do not auto-add `--force`).
+  1. **Keep worktree (recommended — convenient for continued work)** — leave it; print its path.
+  2. **Clean up immediately (`git worktree remove`)** — run `git worktree remove ../<path>` from the source repo root. Fails on dirty files → stop and report; never add `--force`.
 
-Print a final state line: `/go` complete; current HEAD = `<branch>`; worktree handling (kept / cleaned). **Does not switch back to any "main branch"** — `/go` respects the Step-0 work location, leaving "which branch I am on" to the user.
+End with one state line: `/go` complete; current HEAD = `<branch>`; commit landed; worktree kept / cleaned if any; sync to other branches via `/forward`. A proposed extra check (Step 3) follows on its own line.

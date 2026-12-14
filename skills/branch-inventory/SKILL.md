@@ -7,72 +7,70 @@ description: Read-only inventory of every local + remote branch, grouped by life
 
 # /branch-inventory — Full-branch inventory
 
-List every local + remote branch grouped by role, and annotate each branch with git state + process binding. **Read-only, touches no git / no process**.
+List every local + remote branch grouped by role, each annotated with git state + process binding.
+
+**Read-only**: no `git checkout` / `merge` / `push` / `fetch` / `pull` / `branch -d` / `worktree prune` / `remote update` / `commit`, and no process is touched. The closing suggestions are listed, never executed.
 
 ## Step 0: Load skills config
 
-`Read` `ai_context/skills_config.md` and pull:
+Read `ai_context/skills_config.md` and pull:
 
 - `## Main branch policy` → main branch name (typical: `main`)
-- `## Protected branch prefixes` → list of protected prefixes (typical: `extraction/`)
-- `## Background processes` → pgrep patterns + Process artifacts (used to link protected-prefix branches with active processes)
+- `## Protected branch prefixes` → protected prefixes (shape: `<prefix>/`)
+- `## Background processes` → pgrep patterns + process artifacts (Step 5 uses them to link protected-prefix branches to active processes)
 
-Any section missing or entirely `(none)` → fall back to git defaults (main = `main`, protected = ∅, pgrep = ∅), and explicitly print a **config degraded** notice at the top of the output.
+This skill degrades instead of stopping — an inventory is still useful without config. Any of these sections missing or entirely `(none)` → fall back to git defaults (main = `main`, protected = ∅, pgrep = ∅) and print a **config degraded** notice at the top of the output.
 
 ## Step 1: Parse $ARGUMENTS
 
 - Empty / `all` → list everything
-- String → treat as a branch-name substring filter (show only branches whose name contains the substring)
+- Any other string → branch-name substring filter (show only branches whose name contains it)
 
 ## Step 2: Collect local branches
 
-- `git branch -vv` → parse each row: branch name, HEAD short sha, tracking branch, ahead/behind counts
-- For each row run `git log -1 --format='%cI %s' {branch}` → get the last commit ISO time + subject
-- Compute age: `now - last_commit` (use the skills_config `## Timezone` command template to get now, output in "3d 4h" form)
+- `git branch -vv` → per row: branch name, HEAD short sha, tracking branch, ahead/behind counts
+- Per branch `git log -1 --format='%cI %s' {branch}` → last commit ISO time + subject
+- Age = `now - last_commit`, printed as "3d 4h"; `now` comes from the `## Timezone` command template (system clock when that section is unavailable)
 
 ## Step 3: Collect remote branches
 
-- `git branch -r` → list every remote branch (drop `HEAD ->` rows)
-- For remote branches with no matching local branch: tag as **remote-only**
+- `git branch -r` → every remote branch (drop `HEAD ->` rows)
+- A remote branch with no matching local branch is tagged **remote-only**
 
 ## Step 4: Collect worktree bindings
 
-- `git worktree list --porcelain` → parse each worktree's path / branch
-- Build a branch → worktree reverse mapping
+- `git worktree list --porcelain` → each worktree's path / branch
+- Build the branch → worktree reverse mapping
 
 ## Step 5: Link active processes (protected-prefix branches only)
 
-For each branch matching `## Protected branch prefixes` (typical `extraction/*`):
+For each branch matching `## Protected branch prefixes` (shape: `<prefix>/*`):
 
-- Does the branch correspond to an active worktree (Step 4 mapping)?
-- If it has a worktree: run `pgrep -f '{pgrep_pattern}'` inside that worktree path to check
-- Or derive from `## Background processes` pid-file paths (e.g. `works/{work_id}/analysis/progress/*.pid`): does the branch name contain work_id ∧ is the pid-file process alive?
+- Does the branch have an active worktree (Step 4 mapping)? If so, run `pgrep -f '{pgrep_pattern}'` against that worktree path.
+- Or — with or without a worktree — derive from the pid-file paths under `## Background processes` (shape: `<artifact-dir>/{unit_id}/…/*.pid`): the branch name contains the unit id ∧ the pid-file's process is alive.
 
-Produce an "active process binding" flag per protected-prefix branch (true / false / unknown).
+Result: one "active process binding" flag per protected-prefix branch — true / false / unknown.
 
 ## Step 6: Group + output
 
-Output in the following order (one table per group; **list empty groups as "(none)"** so the full picture is visible at a glance):
+One table per group, in this order. **An empty group is listed as "(none)"** so the full picture is visible at a glance.
 
-1. **Main**: single row for `{main_branch}`
-2. **Resting branches**: by default includes `library`, `master`, and similar common resting branches (if present in this repo)
-3. **Protected (active)**: protected-prefix branches ∧ have an active process binding
-4. **Protected (abandoned)**: protected-prefix branches ∧ no active process (likely abandoned)
+1. **Main**: the single row for `{main_branch}`
+2. **Resting branches**: long-lived branches other than main that park a stable line instead of in-flight work (e.g. `master`, a `<release-branch>`), when this repo has any
+3. **Protected (active)**: protected-prefix branches with an active process binding
+4. **Protected (abandoned)**: protected-prefix branches with no active process (likely abandoned)
 5. **Other local**: all remaining local branches
-6. **Remote-only**: branches that exist only on remote
+6. **Remote-only**: branches that exist only on a remote
 
-Per-row table:
+Row columns:
 
 | branch | last commit (ISO + age) | ahead/behind | tracking | worktree | process | note |
 
-End with a **suggested actions** summary (**do not execute**, list only):
+When the branch count is > 50, show the first 20 rows per group + a "(… N more folded)" line, so the chat is not flooded.
 
-- `Protected (abandoned)` → suggest checking whether `git branch -d` is safe (user decides; may still hold unmerged extraction intermediates)
-- Local branches ahead by several unpushed commits → remind that `/push` may be needed
-- Local behind tracking → remind that `git fetch` / `git pull` may be needed
-- Worktree pointing at a deleted branch → remind that `git worktree prune` may be needed
+End with a **suggested actions** summary:
 
-## Constraints
-
-- Read-only: no `git checkout` / `merge` / `push` / `fetch` / `pull` / `branch -d` / `worktree prune` / `remote update` / `commit`
-- When branch count > 50, show only the first 20 rows per group + "(… N more folded)" notice to avoid flooding the chat
+- `Protected (abandoned)` → suggest checking whether `git branch -d` is safe (the user decides; the branch may still hold unmerged intermediate artifacts)
+- Local branch ahead with unpushed commits → `/push` may be needed
+- Local branch behind its tracking branch → `git fetch` / `git pull` may be needed
+- Worktree pointing at a deleted branch → `git worktree prune` may be needed

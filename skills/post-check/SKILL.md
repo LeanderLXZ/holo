@@ -3,113 +3,136 @@ name: post-check
 description: Re-validate the last /go against its PRE log + scan beyond the plan for cross-file conflicts. Read-only except a summary writeback. Triggers: re-confirm this change / after-check / review after /go completes / post-check.
 ---
 
-> **Language**: per `ai_context/skills_config.md §Language` — disk-bound output (logs / docs / commit messages / code comments / files written) uses `content_language`; user-facing surface (chat prose / `AskUserQuestion` prompts and option labels / progress-tool entry `content` / status lines / strategy declarations / findings rendered in chat) uses `conversation_language`. Code identifiers, file paths, field names, frontmatter keys, and structural prefixes (`Step N:`, `LOG:`, `H1:`, `REVIEWED-PASS`, etc.) stay English regardless.
+> **Language**: per `ai_context/skills_config.md §Language`.
+>
+> | Surface | Axis |
+> |---|---|
+> | disk-bound output — the log writeback, its commit message | `content_language` |
+> | user-facing — chat prose, `<ask tool>` prompt + labels, progress entries, scope / baseline lines, the full report | `conversation_language` |
+> | code identifiers, file paths, field names, frontmatter keys, structural prefixes (`Step N:` / `H1` / `OQ1` / `Status:` / `REVIEWED-*`), report headings and table column labels, quoted tool stdout/stderr | stay English |
+>
+> The axis values are re-stated where output is produced: **Step 1** (anchor line), **Step 5** (writeback), **Step 6** (report render), and the end of every sub-agent brief.
 
-# /post-check — focused review after /go
+# /post-check — the outside view after /go
 
-Run a focused review of **this change set**, two tracks in parallel: **track 1 — original requirement fulfillment** (reconcile the planned action list + validation criteria from the PRE log), **track 2 — impact spread / unplanned side effects** (expand to files outside the plan to find conflicts / bugs / ambiguity / inconsistencies). **Sub-agents may run scans in parallel**.
+`/go` reviews its own change before it ships; `/post-check` does not repeat that. On **one** `/go` round it takes the view `/go` cannot take of itself:
 
-This is not a full-repo review (that is `/full-review`); it only targets the details touched by this `/go`. If `$ARGUMENTS` is present, use it as an exact slug match for this round's log file; otherwise pick the most recent file under `logs/change_logs/` by filename timestamp as the intent baseline.
+1. **Three-way reconciliation** — what the PRE section planned, what the POST section claims, what the commit actually contains.
+2. **Validation spot-check** — re-run the claims that are high-risk or cheap, not all of them.
+3. **Spread beyond the planned file list** — callers and consumers the plan never named, and commits that landed afterwards.
+4. **Fresh-session test** — would a session that reads only `ai_context/` be misled about this change?
 
-## Progress reporting
+Items 1–2 are **track 1** (original requirement fulfillment); items 3–4 are **track 2** (impact spread). A whole-repo audit is `/full-review`.
 
-> **Language**: progress-tool entries (`content` field) are user-facing — write them in `conversation_language` per `ai_context/skills_config.md §Language`. The `Step N:` prefix stays English (structural label); subtitle text after the colon translates to `conversation_language`.
+`$ARGUMENTS`, if present, is an exact slug match for this round's log file; otherwise the most recent change log by filename timestamp is the intent baseline.
 
-The flow below is split into `## Step 0:` ~ `## Step 7:` (including sub-step `## Step 1.5:`).
+**Boundaries.** Read-only, with one exception: a summary appended to the log file and committed alone, without a push (Step 5). No edit to code / schema / prompt / docs / `ai_context/`, no fix, no entering `/go` — findings go to the user, and `/fix` is offered at the end.
 
-**Before entering Step 0**: call **<progress tool>** to pre-register Step 0 / Step 1 / Step 1.5 / Step 2 ~ Step 7 (one entry per step, `content` as `Step N: <sub-section title>`, all `status` = `pending`). This is a hard requirement — **do not proceed without calling <progress tool>**.
+**Output order.** Steps 2–4 collect and print nothing. Step 5 writes back and commits; Step 6 prints the full report as the last text of the run; only the Step 7 ask follows. The user decides from that report, so nothing may push it up.
 
-On entering each step: call **<progress tool>** to flip the current step to `in_progress` (in the same call, mark the previous step `completed`), then do the actual work. **Do not skip the call when crossing steps.** Progress is shown directly through the <progress tool> UI; **do not print progress lines like `[/post-check] Step N: ...` in the conversation**.
+## Progress
 
-Skipping a step: call **<progress tool>** to mark the corresponding entry `completed` directly, and print one line in the conversation `Step N skipped (reason: …)` — the "reason" is information the UI lacks, so keep this line; do not silently skip.
+Track the steps so the run cannot lose its place:
 
-Final step done: call **<progress tool>** to mark the last entry `completed`.
+- **Runtime has a structured progress tool** (Claude Code `TodoWrite` / Task tools, Codex `update_plan`) → register Step 0 / 1 / 1.5 / 2 ~ 7 before starting (`Step N: <title>`, all `pending`); on entering a step mark it `in_progress` and the previous one `completed`; close the last one at the end. Entries are user-facing → `conversation_language` (`Step N:` stays English). Do not also print progress lines in chat.
+- **No such tool** → print one line `Step N: <title>` in `conversation_language` on entering each step. No checkbox block.
+- A skipped step is never silent: print `Step N skipped (reason: …)`.
 
-**<progress tool> resolution**: Claude → `TodoWrite` (rendered as "Update Todos"); Codex → `update_plan`; other runtimes (no structured progress tool, e.g. Copilot agent mode) → maintain a markdown checkbox list in the response text as step state, rewriting the whole block before each state change. Semantic alignment: pre-register + flip state + mark complete.
+**<ask tool>**: Claude → `AskUserQuestion`; other runtimes → list the question + options in the response and let the user answer.
 
-**<ask tool> resolution**: Claude → `AskUserQuestion`; other runtimes (no structured ask tool, e.g. Codex / Copilot agent mode) → enumerate the question + options in the response text and let the user answer.
-
-**<skill tool> resolution**: Claude → `Skill` (handoff to `/fix` with the intent-baseline slug as the args field); other runtimes (no structured skill tool) → print "User: please run `/fix <slug>` next" and let the user invoke manually.
+**<skill tool>**: Claude → `Skill` (target `fix`, args = this round's log slug); other runtimes → print "User: please run `/fix <slug>` next" and stop.
 
 ## Step 0: Load skills config
 
-`Read` `ai_context/skills_config.md`.
+Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-- File missing / any section header missing → fail loudly: print the missing items + prompt to complete per plugin template, stop
-- Section content `(none)` or empty → skip the related steps for that section (treat as N/A in this project)
-- Section lists concrete paths but the path does not exist → fail loudly: report the section drifting to a nonexistent path, stop and wait for the user to fix
-
-Subsequent steps referencing "skills_config.md `## XX`" use this config. This skill uses:
-`## Example artifact directories` (track 2 artifact-structure line),
-`## Sensitive content placeholder rules` (track 2 residue check),
-`## Data contract directories` (Step 3 spec-line data contract scan; includes JSON Schema / proto / OpenAPI / Pydantic / SQL DDL etc.).
+This skill uses: `## Activity sources` (change-log path; TODO list, archived TODO list and prompt-source paths), `## Data contract directories` (Step 2 spot-check, Step 3 consumers), `## Example artifact directories` (Step 3 consumers), `## Sensitive content placeholder rules` (Step 4).
 
 ## Step 1: Scope this change
 
-> **Language**: user-facing — render the scope print line and the language-axes anchor below in `conversation_language` per `ai_context/skills_config.md §Language`. Structural labels (`Review scope:`, `Language axes:`) translate to their `conversation_language` equivalent if natural; commit SHAs / file paths / axis values stay verbatim.
+- **Log file**: `$ARGUMENTS` slug → exact match `*_{slug}.md` under `## Activity sources.Change logs.Path` (default `logs/change_logs/`); otherwise the most recent file there by filename timestamp.
+- **Commit range**: `/go` commits the change and its log file together, so the commit that added the log file is the anchor. Confirm with `git log --oneline -n 10` + `git status`, and widen to neighbouring commits (typically the latest 1–N) when the plan evidently spans them. No log → take the range from recent history. Changes still uncommitted → use the working-tree snapshot.
+- `git diff <base>..<go-head> --stat` (or `git diff --stat`) → the files this round touched. `git log <go-head>..HEAD --oneline` → commits that landed afterwards, for Step 3 (a `/post-check` writeback commit is not one of them).
 
-- `git log --oneline -n 10` + `git status` to determine the commit range produced by `/go` (typically the latest 1–N); if changes are uncommitted, use the working-tree snapshot
-- `git diff <base>..HEAD --stat` (or `git diff --stat`) to list files touched this round, as the "must review" file set
-- Print explicitly two lines in succession:
-  - **Scope line**: `Review scope this round: commits {X..Y} (or working tree), N files`. Natural-language portion translates to `conversation_language`.
-  - **Language-axes anchor line**: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)`. Both axis values echoed verbatim from §Language read in Step 0; the natural-language prefix translates to `conversation_language` (rendered in the project's chosen language). This anchor is planted before the parallel sub-agent fan-out in Step 3.
+Print two lines in `conversation_language` (commit SHAs, paths and axis values verbatim):
 
-## Step 1.5: Load intent baseline (mandatory)
+- `Review scope this round: commits {X..Y} (or working tree), N files`
+- `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)` — plants the axes before the audit piles up context.
 
-- `$ARGUMENTS` provides a slug → exact match against `logs/change_logs/*_{slug}.md`; otherwise pick the most recent file under `logs/change_logs/` by filename timestamp
-- **Type-field gate**: read the file header for a `- **Type**:` line.
-  - `Type: DO` → this is a `/do` single-segment log; `/post-check` does not apply (no PRE phase by design). Print "log `<path>` is `Type: DO` (`/do` single-segment); `/post-check` targets `Type: GO` only — stopping. For a `/do` change review, scan the diff manually or upgrade the next round to `/go`." and **stop the skill**.
-  - `Type: GO` → continue to PRE-section read below.
-  - `Type` field missing (pre-contract log predating the Type-field rollout) → assume `GO` and continue (per `ai_context/conventions.md §Logging` "no backfill" rule, missing Type does NOT abort).
-- Read the PRE section: **Background / Trigger**, **Conclusion and decisions**, **Planned action list**, **Validation criteria**, **Execution deviations**
-- Print: "intent baseline: `logs/change_logs/{...}.md`" + a structured summary of the PRE section
-- Log missing or has no PRE section → print "⚠️ intent baseline missing; skipping track 1, running only track 2" and continue
+## Step 1.5: Load the intent baseline
 
-## Step 2: Cross-File Alignment consult
+**Type gate** — read the `- **Type**:` line in the log header:
 
-Read the Cross-File Alignment table in `ai_context/conventions.md`; for each dimension touched this round (requirements / schema / prompt / code / architecture / ai_context / README / directory structure), list the file set that **should have been changed together**. This set feeds both track 1 (reconcile Missed Updates) and track 2 (spread starting points).
+- `Type: DO` → a `/do` log has no PRE phase, so there is nothing to reconcile. Print that log `<path>` is `Type: DO`, that `/post-check` targets `Type: GO` only, and that a `/do` change is reviewed by reading its diff or by running the next round through `/go` — then **stop the skill**.
+- `Type: GO` → continue.
+- `Type` missing → treat as `GO` and continue (logs written before the field existed are not backfilled, per `ai_context/conventions.md §Logging`).
 
-When the table does not exist: skip the reconcile input from this step, track 1 reconciles only the PRE plan list against the actual diff (Missed Updates degrades to the subset "listed in PRE but not changed"), track 2 spread starting points use only the files touched by this diff + upstream/downstream references.
+Read both halves of the log:
 
-## Step 3: Dual-track audit, scaled by change size
+- **PRE — the plan**: `## Background / Trigger`, `## Conclusion and decisions`, `## Planned action list`, `## Validation criteria`, `## Execution deviations`.
+- **POST — the claims**: `## Landed changes`, `## Diff from plan`, `## Validation results`, and the `Status` (`DONE` / `BLOCKED`) under `## Completed`.
 
-> **Language (sub-agent dispatch)**: when spawning sub-agents at this step, the parent MUST inject the language axes into each sub-agent's prompt explicitly. Include verbatim: "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`; both values from `ai_context/skills_config.md §Language`." Sub-agents do not inherit the parent's language config — they must be told. Sub-agent report-back to the parent is a USER surface; its on-disk findings folded into the log are DISK surface. **Place this injection at the end of the sub-agent prompt** (recency-favorable position), not in the header / middle — sub-agents have just read English source files in their scan scope, so the dispatch directive needs recency advantage over the scanned content to keep the reply in `conversation_language`.
+Print "intent baseline: `<log path>`" + a short structured summary of plan and claims.
 
-> **Track vs. dimension**: a **track** is the audit perspective (track 1 reconcile / track 2 spread); a **dimension** is the scan division. Both tracks run inside each dimension.
+- No log, or no PRE section → print "⚠️ intent baseline missing; skipping track 1, running only track 2" and continue with Steps 3–4.
+- PRE present but POST absent (the round never reached its ship step) → reconcile plan against diff only, and say so in Track 1.
 
-**Two dimensions** (the old four file-domain lines fold in as their checklists — nothing dropped):
+## How to run Steps 2–4 — decide by the work, not by the file count
 
-1. **Code dimension** — code changed this round + its upstream / downstream (callers / callees / importers / shared state / shared data flow). *Track 1*: did the PRE-planned code changes land. *Track 2*: **wiring** (field names / params / return values / state machines / gates / imports still coherent — "does it still hook up") AND **correctness** (boundary conditions, null / None, exception paths, concurrency, retry / rollback, error handling hiding bugs; data-loss / security / performance regressions; missed state-machine / gate / invariant branches — "is what it does correct").
-2. **Surface dimension** — `docs/requirements.md` / `docs/architecture/` / `ai_context/` / `## Data contract directories` (skip `(none)`) / prompt-sources path from `## Activity sources.Prompt sources.Path` (skip `(none)`) / README / directory structure / `## Example artifact directories` samples (skip `(none)`). *Track 1*: did the PRE-planned doc / spec changes land. *Track 2*: descriptions vs. this change consistent; residual old descriptions / fields / flows; `## Sensitive content placeholder rules` violations; `old / legacy / deprecated / formerly` wording; if files / directories were renamed, trace all reference points.
+Step 2 is yours: it needs one head holding all three accounts. For Steps 3–4 sub-agents are a normal tool; choose them by:
 
-**Scale the fan-out to the change size** (do not always spawn the max):
-- **Small** (≤ 2 files, no data contract, no cross-module spread) → a single serial inline pass over both dimensions; **no sub-agents**.
-- **Medium** → one sub-agent per dimension (2 in parallel).
-- **Large** → **shard the Code dimension by file-group** across N sub-agents (each does wiring + correctness on its shard); Surface usually stays one. Scale by sharding files, **not** by adding dimensions.
+- **Risk.** A change touching a data contract, an irreversible operation, concurrency, security or cross-module state earns an independent reviewer for its consumers even at two files. A fifteen-file mechanical rename does not; a residue grep settles it.
+- **Independence.** Step 3 (code and consumers) and Step 4 (`ai_context/` and docs) share little context, so they parallelise cleanly; a sub-agent that never saw the change being made is well placed for Step 4.
+- **Speed.** Sharding Step 3 pays off only when each shard outweighs the cost of spawning and briefing it.
+- Small and low-risk → one inline pass, no sub-agents.
 
-> **Each dispatched sub-agent must re-read the intent baseline PRE log first**: stuff the log path Step 1.5 read into its prompt and **explicitly require it to read the PRE "Conclusion and decisions / Planned action list / Validation criteria / Execution deviations" before starting**, then scan its dimension. Sub-agents have independent context; without enforced PRE reading they drift from this round's intent; both reconcile and spread judgement must be anchored in the PRE log.
+Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify it yourself by reading the lines it cites — every High / Medium a sub-agent returns, before it enters the report); **two reviewers on the same files and dimension**; **a second audit round** (after fixes land, another `/post-check` is the user's call).
 
-Each dimension produces: **track 1 reconcile result** (PRE plan items × actual change cross-check) + **track 2 findings** (issues in files outside the plan, with file + line, direct evidence vs. inference).
+> **Every sub-agent brief ends with**: (a) the log path and "read its PRE and POST sections first"; (b) "Reply in `conversation_language`=`<value>`; you are read-only — if you do write a disk artifact, use `content_language`=`<value>`"; (c) the `ai_context/` files it needs — it does not read the whole folder. Model and effort per `CLAUDE.md` / `AGENTS.md` §Delegation, never above your own: a correctness scan of consumers inherits yours; doc / `ai_context/` consistency can go one tier down; residue scans take the smallest.
 
-## Step 4: Key checks (only for this change)
+## Step 2: Track 1 — three-way reconciliation + validation spot-check
 
-- **Cross-file inconsistency**: do the same field / concept in schema / code / docs / prompt match in naming and definition
-- **Ambiguity**: do requirements / architecture descriptions of new behavior admit two readings
-- **Conflict**: do "docs say A, code does B, samples say C" emerge
-- **Residual old logic / legacy wording**: any paragraphs describing the old flow, replaced fields, dead imports, dead branches; also check the docs / prompts / ai_context touched this round for real content violating skills_config.md `## Sensitive content placeholder rules`, or `old / legacy / deprecated / formerly` wording
-- **Dangling references / over-deletion**: if this diff deleted a symbol / file / section, grep the rest of the repo to see if references remain un-updated; this is the inverse of "residual old logic" — the old target is gone but the old reference stays
-- **change_log / docs internal-link breakage**: this round's log or modified docs reference `decisions.md #25` / `docs/decisions.md #25` / `[xxx](path)` / `see logs/change_logs/.../X.md` etc.; verify the numbers have not drifted, relative paths exist, anchors are real. A `decisions.md #N` cite resolves against the index (`ai_context/decisions.md`); `docs/decisions.md #N` against the archive — a number must exist in **both** (lockstep pair) whenever either file was touched this round
-- **todo_list drift**: if this round materially completes a todo entry (PRE log "Completion criteria" section says "this todo entry moves to archived", or the diff equals the "change list" of some Next/Discussing entry), check whether the TODO list (path per `skills_config.md ## Activity sources.TODO list.Path`, typically `docs/todo_list.md`) has moved the entry wholesale into the archived TODO list (path per `## Activity sources.Archived TODO list.Path`, typically `docs/todo_list_archived.md`) `## Completed` + whether the Index section has been refreshed in sync. Missed move → add to Missed Updates
-- **bug / behavior risk**: will new code crash under boundary / null / exception paths; state machines / gates / retry / rollback have holes
-- **README / directory structure**: are added / deleted / renamed files synced to the relevant README and directory descriptions
-- **ai_context drift**: have durable decisions this round landed in the `ai_context/decisions.md` index AND the `docs/decisions.md` archive (same `#N`, same section — one side missing = drift); does `handoff.md` (Current State / Next Steps tables + What The User Cares About bullets) need updating
-- **commit message vs diff match**: commit body description vs `git diff --stat` actual changes — do they cover each other; body lists N items but diff only touches M, or diff changed files the body did not mention
+Three accounts side by side: the **plan** (PRE), the **claims** (POST, `## Execution deviations`, the commit message), the **commit** (the actual diff). Evidence for "landed" comes from the diff, never from the POST text.
 
-> After Step 3 / Step 4 run, hold the dual-track conclusions (plan-item fulfillment status, Findings list, Missed Updates, Open Questions, Residual Risks) **in your head / notes**, do not print immediately. Step 5 writes back a structured summary to the log + commit; Step 6 then expands the full report into the conversation — this way the full report is the last segment of `/post-check` output, the user reads it and decides without scrolling back.
+- Each **Planned action list** item → landed / partial / not landed in the diff. Not landed and not declared in `## Diff from plan` or `## Execution deviations` is a gap.
+- Each decision in **Conclusion and decisions**, including what was said *not* to change → still true of the diff?
+- Each **POST claim** → supported by the diff? Typical breaks: `## Diff from plan` says "none" while the diff contains undeclared files or lacks planned ones; `Status: DONE` beside an unchecked or blocked validation; a commit message that covers more, or less, than `git diff --stat` shows.
+- **Linked files**: the Cross-File Alignment table in `ai_context/conventions.md` (when present) names the files that change together with the ones touched; one that needed the change and did not get it is a Missed Update. No table → Missed Updates are only the planned-but-unchanged items.
+- **Todo**: when this change completed an entry of the TODO list (`## Activity sources.TODO list.Path`), the entry has moved wholesale to `## Completed` in the archived list (`## Activity sources.Archived TODO list.Path`) and the `## Index` is refreshed. A missed move is a Missed Update.
+
+**Spot-check `## Validation results`** — claims too, but re-running them all repeats `/go`'s verify step. Re-run a claim only when it is:
+
+- **high-risk** — it is the sole evidence for a data-contract change (`## Data contract directories`; skip `(none)`), an irreversible operation, concurrency, security or cross-module state; or
+- **cheap** — a grep, an import check, a lint, one command that finishes in seconds.
+
+Run only checks that leave the working tree unchanged. The rest is recorded as "claimed, not re-run". A result without an output summary, or one that substitutes a different check for the PRE criterion, is itself a finding.
+
+## Step 3: Track 2 — spread beyond the planned file list
+
+`/go` reviewed the files it planned and their immediate neighbours. Start from the diff's files and the linked files from the Cross-File Alignment table (consult it here when Step 2 was skipped), and look at what the plan did not name:
+
+- **Callers and consumers** of everything the diff changed — symbol, signature, field, state, return value, gate, file path, config key, section name, output format: importers and callers in code; `## Data contract directories`; `## Example artifact directories`; the prompt-sources path (`## Activity sources.Prompt sources.Path`); README and directory descriptions (skip `(none)` sections). Does each still hook up and still agree with the change, or does "docs say A, code does B, samples say C" now hold somewhere?
+- **Renamed or removed things** — grep the repo both ways: text still describing the old name / field / flow, and references left dangling to something this diff deleted.
+- **Commits after the `/go`** (from Step 1) — does any touch the same files or their consumers in a way that conflicts with, reverts or duplicates this change?
+
+The planned files are not re-reviewed line by line; a concrete bug you come across there is still reported.
+
+## Step 4: Track 2 — the fresh-session test
+
+`ai_context/` is what the next session starts from. Read the parts this change bears on as that session would, without the diff in mind — would it be misled?
+
+- A durable fact this change added is recorded; a statement it made false is corrected; `handoff.md` (Current State / Next Steps / What The User Cares About) reflects it.
+- A decision this round recorded sits in both the `ai_context/decisions.md` index and the `docs/decisions.md` archive under the same `#N`; one side missing is drift. Every `decisions.md #N`, relative path and anchor cited by this round's log or touched docs resolves.
+- The text touched this round describes the current design only (no `old / legacy / deprecated / formerly` narration) and does not break `## Sensitive content placeholder rules` (skip when empty).
+- The long-form `docs/` text for the same fact does not contradict the `ai_context/` summary.
+
+Each miss — and each statement about the new behavior that reads two ways — is a finding: where, and how it would mislead.
 
 ## Step 5: Write back log (summary) + commit
 
-Append the **structured summary** of the dual-track conclusions to the **intent baseline log file** (the one Step 1.5 read), **without duplicating the full Findings text** (the full text goes to Step 6 in the conversation to avoid log file bloat):
+> **Language**: the writeback and its commit message are disk artifacts → `content_language`.
+
+Append this summary to the **intent baseline log file** — counts only; the findings text goes to the conversation in Step 6. A re-run appends a new block below the earlier writeback; the latest block is the current one.
 
 ```markdown
 <!-- /post-check writes -->
@@ -133,28 +156,21 @@ Append the **structured summary** of the dual-track conclusions to the **intent 
 - **Conversation ref**: /post-check output in this session
 ```
 
-Log missing: print "⚠️ no log to write back; review conclusion kept only in conversation" and **go directly to Step 6** (no commit to make).
+Write the one `Status` token the three rule lines select (the rule lines themselves are not written). A POST claim that the diff or a re-run contradicts is a track 1 gap. `{timestamp}` uses the format and timezone of the log's `Started` line. For validations, K counts the ones that hold (re-run or claimed with evidence) out of L.
 
-After writing back, **immediately commit this log file** — do not leave it as a dirty working tree; otherwise the next `/go` work-location prompt would fold this residue into the dirty summary, forcing the user to choose among WIP commit / direct execute / worktree / stash for no benefit.
+Then **commit this log file immediately** — left dirty, it would surface in the next `/go`'s work-location question:
 
-- commit on the **current branch** (`/post-check` runs on the user's current branch, no switching needed)
-- only `git add` this log file — do not opportunistically include unrelated dirty files in the commit
-- commit message style follows existing precedent: `log({slug}): /post-check review writeback REVIEWED-PASS|PARTIAL|FAIL`
-- no push, no branch switch; immediately enter Step 6 after commit
+- on the current branch; `git add` only this log file, nothing else that happens to be dirty;
+- message: `log({slug}): /post-check review writeback REVIEWED-PASS|PARTIAL|FAIL`;
+- no push, no branch switch.
 
-The writeback block above is a **disk summary only — it is NOT the report**. Step 6 must still print the full template (Track 1 item-by-item table + numbered Findings + Recommendations) into the conversation; a track-level count summary delivered to the user does not satisfy Step 6.
+No log (baseline missing) → print "⚠️ no log to write back; review conclusion kept only in conversation", make no commit, and go to Step 6.
 
-When log is missing (no writeback), skip the commit.
+## Step 6: Print the full report in conversation
 
-## Step 6: Print full dual-track report in conversation
+> **Language anchor reset**: Step 5 just wrote `content_language` text and sub-agent reports may have come back in English. Before rendering, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language. The report prose (descriptions, evidence, reasons) → `conversation_language`; headings, table column labels and ID prefixes (`H1` / `M1` / `L1` / `OQ1`, `Missed Updates`) stay English.
 
-> **Language**: user-facing — render the full dual-track report (Scope / Track 1 / Track 2 / Findings list / Alignment Summary / Residual Risks / Open Questions / Recommendations) in `conversation_language` per `ai_context/skills_config.md §Language`. Markdown section headings, table column labels, and structural prefixes (`H1`, `M1`, `L1`, `OQ1`, `Missed Updates`, etc.) stay English; only finding descriptions / evidence / recommendation prose translate.
-
-> **Language anchor reset (render-time)**: before emitting the report below, re-echo the language axes verbatim — `conversation_language=<value>` · `content_language=<value>` from `ai_context/skills_config.md §Language`. Step 5 just wrote a substantial `content_language`-bound block to disk (log writeback + commit message); this reset refreshes recency at the entry of the USER-facing render so the dual-track report below stays in `conversation_language` even when the template's structural scaffold (Markdown headings + table column labels + ID prefixes) is largely English.
-
-**This is the primary surface for the user's decision; all Findings / Missed Updates / Open Questions print fully into the conversation**, no omissions, no summary-only. **This is the last substantive text segment `/post-check` produces in the conversation** — placed after log writeback, the user reads the report and decides without scrolling back (Step 7 then raises only a structured handoff ask, no further prose).
-
-Markdown template:
+The user decides from this report: print it in full — the Track 1 table, every numbered finding, Missed Update and Open Question; a count summary does not replace it. `/fix` recognises it by the `## Scope` → `## Track 1` → `## Track 2` heading sequence, so keep the headings as written:
 
 ```markdown
 ## Scope
@@ -165,89 +181,62 @@ Markdown template:
 
 ## Track 1 — original requirement fulfillment (reconcile)
 
-Item-by-item check against the PRE log's "Planned action list + Validation criteria":
-
-| Plan item | Status | Evidence |
-|-----------|--------|----------|
+| Plan item / claim | Status | Evidence |
+|-------------------|--------|----------|
 | {file A: change focus} | ✅ landed | {diff summary / line numbers} |
 | {file B: change focus} | ⚠️ partial | {missing X} |
-| {file C: change focus} | ❌ not landed | {file not touched} |
-| {validation 1} | ✅ pass | {command output summary} |
-| {validation 2} | ❌ fail | {error summary} |
+| {file C: change focus} | ❌ not landed | {file not touched; not declared in Diff from plan} |
+| {POST claim} | ❌ contradicted | {what the diff shows instead} |
+| {validation 1} | ✅ re-run pass | {command output summary} |
+| {validation 2} | ❌ re-run fail | {error summary} |
+| {validation 3} | ◻ claimed, not re-run | {POST output summary} |
 
 **Missed Updates** (reconcile delta ∪ Cross-File Alignment delta):
 - {file path — why it should have been synced but was not}
 
-When intent baseline is missing: **skip this track** and print "no PRE log, cannot reconcile".
+(No intent baseline → skip the table and print "no PRE log, cannot reconcile".)
 
 ---
 
 ## Track 2 — impact spread / unplanned side effects
 
-Starting from the intent-scoped set, expand to files **outside the plan**:
-
 ### Findings
 
-**All findings must carry a numbered ID** — within the same priority, increment from 1 (`H1` / `H2` / `H3`...; `M1` / `M2`...; `L1` / `L2`...). Subsequent conversation / `/go` / `/check-review` references to a finding **must use this ID**; once issued the numbers do not renumber (even on merge / cancel, the original ID stays as a placeholder → "(withdrawn)" or "(merged into H1)"; do not rename H3 to H2).
-
-- **H1** `{file:line}` — {conflict / bug / ambiguity description} — evidence / inference
-- **H2** `{file:line}` — ...
+- **H1** `{file:line}` — {what is wrong, and for a fresh-session miss how it would mislead} — direct evidence / inference
 - **M1** `{file:line}` — ...
 - **L1** `{file:line}` — ...
-
-### Cross-file conflicts
-- "docs say A, code does B, samples say C" style findings
-
-### Residual old logic / legacy wording
-- {location + line numbers}
-
-### bug / behavior risk
-- {boundary, null, exception path, state-machine holes}
-
-### README / directory / ai_context drift
-- {drift points}
+- Other Low: {one sentence covering the Low observations not worth acting on}
 
 ---
 
 ## Alignment Summary
-This round's alignment status across requirements / schema / code / README / architecture / ai_context / prompts / directories; which layer is least aligned
+{do plan, claims, commit and `ai_context/` agree; which is least aligned; the fresh-session verdict in one sentence}
 
 ## Residual Risks
-{not yet confirmed bugs but worth caution}
+{not confirmed as bugs but worth caution — including high-risk validation claims that could not be re-run}
 
 ## Open Questions
-{points the repo cannot resolve on its own and need the user to decide; each comes with candidate directions}
+- **OQ1** — {a point the repo cannot settle on its own; candidate directions}
 
 ## Recommendations
 
-**For reference only; user decision takes priority**. Before each recommendation, pass the three-question self-check:
-
-1. **Necessary?** — what happens if not fixed? Just looks off / OCD → lean "skip" or "leave as todo"
-2. **Can it be simpler?** — if 3 lines fix it, do not extract helpers / add layers / add config / add flags
-3. **Out of scope?** — is the opportunistic "related fix" spilling out of this round's goal
-
-- **{H1/M1/L1}** → recommend {fix / leave as todo / skip}: {one-sentence reason / recommended approach}
+- **{H1 / M1 / L1}** → recommend {fix / todo / skip}: {one-sentence reason / approach}
 - **OQ1** → recommend {candidate A/B}: {one-sentence reason}
-- ...
 ```
+
+Rules for the report:
+
+- **IDs.** Every High and Medium is numbered individually with `file:line` (`H1`, `H2`, …; `M1`, …). Low findings worth acting on get `L1`, `L2`, … the same way; the rest are summarised in the one "Other Low" sentence, not enumerated. A track 1 gap or Missed Update that needs action also gets a finding ID so `/fix` can triage it: listed in the same `### Findings` list, tagged "(track 1)". It drives the verdict only through the track 1 conditions — the Status rule's "track 2 has High / Medium" and the writeback's High / Medium / Low counts cover track 2 findings only. The "Other Low" sentence is not a finding: not counted in `Low={l}`, and Findings still count as empty in Step 7. IDs are stable: later references use them, and a merged or withdrawn finding keeps its ID as a placeholder ("(merged into H1)" / "(withdrawn)") — nothing is renumbered.
+- **Evidence.** Say whether each finding rests on direct evidence or on inference.
+- **Recommendations** are for reference; the user decides. One entry per ID. A finding gets exactly one disposition word — `fix` / `todo` / `skip` — because `/fix` reads the word as written. An Open Question gets the candidate answer you lean to and no disposition word: it is the user's to decide, and `/fix` asks about it. Before choosing, ask: *Necessary?* (if leaving it only looks untidy → `skip` or `todo`) · *Can it be simpler?* (a three-line fix needs no helper, layer, config or flag) · *Out of scope?* (a "related fix" that spills past this round's goal → `todo`).
 
 ## Step 7: Handoff ask
 
-**Hard gate**: before calling <ask tool>, verify the conversation already contains the full Step 6 report — Track 1 item-by-item table + numbered Findings (`H*`/`M*`/`L*`) + Recommendations. A track-level count summary (the Step 5 writeback shape) does **not** qualify. If the full report is missing, print Step 6 in full first, then ask.
+**Gate**: before asking, confirm the conversation holds the full Step 6 report — Track 1 table, numbered Findings, Recommendations. The Step 5 count summary does not qualify; if the report is missing, print it first.
 
-After the full report prints, **do not write further summaries, do not commit further, do not list next steps in conversation text** — any prose tail pushes the dual-track report up. Do not enter `/go` on your own, do not modify code, do not modify schema / prompt / docs / ai_context.
+After the report, write no further summary and no next-steps prose, and make no further commit.
 
-- **Nothing to triage** (track 1 fully landed AND track 2 Findings / Missed Updates / Open Questions all empty — the zero-finding REVIEWED-PASS case): skip the ask; close with one short line like "REVIEWED-PASS, nothing to hand off" and stop.
-- **Otherwise** call **<ask tool>** with this question:
-
-> "Full report above. Run `/fix` now to triage this round's findings?"
-
-Options (exactly two, recommended option first):
-
-1. **Run `/fix` now (recommended)** — hand off immediately: invoke **<skill tool>** targeting `/fix` with args = this round's intent-baseline log slug from Step 1.5 (omit args when the baseline is missing — `/fix`'s own source resolution then picks up this session's report). `/fix` triages findings into fix / todo / skip and delegates landings to `/go` or `/do`.
-2. **Not now** — stop; the user decides item by item based on the full report in the conversation. Typical manual handoffs: `/fix` later, or `/go` directly when the user has already decided every item.
-
-## Constraints
-
-- Do not go through the motions just because `/go`'s review phase already reviewed — this round looks again with fresh eyes, focusing on the linked files and ambiguity `/go` missed
-- **Output order hard constraint**: log writeback + commit (Step 5) **precedes** conversation report output (Step 6). The full dual-track report must be the **last substantive text segment** `/post-check` produces in the conversation — the only thing allowed after it is Step 7's structured <ask tool> handoff prompt (a UI element, not prose; it does not push the report up), or its one-line skip closing. No further summary / commit prompt / next-steps prose after the report, otherwise the user has to scroll back again
+- **Nothing to triage** (track 1 fully landed AND Findings / Missed Updates / Open Questions all empty) → skip the ask; close with one short line such as "REVIEWED-PASS, nothing to hand off".
+- **Otherwise** → **<ask tool>**: "Full report above. Run `/fix` now to triage this round's findings?"
+  1. **Run `/fix` now (recommended)** — invoke **<skill tool>** targeting `/fix` with args = this round's log slug (omit args when the baseline is missing; `/fix` then picks up this session's report). `/fix` triages the findings into fix / todo / skip and delegates landings to `/go` or `/do`.
+  2. **Not now** — stop; the user works from the report (`/fix` later, or `/go` directly when every item is decided).

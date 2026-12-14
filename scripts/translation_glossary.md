@@ -64,8 +64,6 @@ Concrete operations the AI or user performs.
 | 排序 | ordering / sort | Phase ordering; finding ordering by severity. |
 | 兜底 | fallback / safety net | "Use `/ultrareview` as fallback" / "the do-not-commit scan as a safety net". |
 | 拒掉 / 拒写 / 拒移入 | reject / refuse to write / refuse the move | `/todo-add` single-slot enforcement: refuse to write into In Progress when occupied. |
-| 折回 / 折叠 | fold back / collapsed | "Fold back" = collapse expanded sub-tasks back into one entry (verb). "Collapsed" = visual UI state (adjective). |
-| 展开 | expand | Expand sub-tasks under a step (TodoWrite). |
 | 渲染 | render | `/todo-check` renders the Index section to the user. |
 | 优雅降级 | graceful degradation | The SessionStart hook's sole-exception clause: missing config → still emit `[git] branch:` line, exit 0. |
 | 静默 / 静默跳过 | silent / silently skip | "Silently skip the [lang] line when §Language section is absent". |
@@ -79,6 +77,7 @@ Concrete operations the AI or user performs.
 | 稀释自查 | Dilution Self-Check | CLAUDE.md / AGENTS.md H2 — long-session forgetting check before file edits. |
 | 范围检查 | scope check | Dilution Self-Check sub-question 1 — am I doing exactly what the user asked. |
 | 对齐检查 | alignment check | Dilution Self-Check sub-question 3 — Cross-File Alignment table consult. |
+| 委派 | Delegation | CLAUDE.md / AGENTS.md H2 — sub-agent model / effort tiering, never above the dispatcher's own. Skill bodies cite it as `§Delegation` (English) in every language config. |
 
 ---
 
@@ -167,9 +166,11 @@ Markdown / file structure vocabulary.
 
 These phrases were locked across the 7 multi-output skill bodies after `/full-review` flagged terminology drift between parallel sub-agent translations. All future translations of these phrases MUST use the canonical English form.
 
+The first six rows (子段标题 through 语义对齐) come from the progress-tool prelude. Current skill bodies do not carry that wording — their `## Progress` section registers `Step N: <title>` entries — so these mappings apply when translating text that still uses it.
+
 | 中文 (zh) | English (en) | Notes |
 |---|---|---|
-| 子段标题 | sub-section title | Hyphenated. Used in §Progress reporting pre-register prose. |
+| 子段标题 | sub-section title | Hyphenated. Progress-tool prelude wording (see the note above this table). |
 | 硬性要求 | hard requirement | "This is a hard requirement — **do not proceed without calling <progress tool>**." |
 | 跨步骤别漏调用 | Do not skip the call when crossing steps | Used after each step's flip-to-`in_progress` instruction. |
 | 界面显示为 | rendered as | "Claude → `TodoWrite` (rendered as 'Update Todos')". |
@@ -224,7 +225,6 @@ Rules that are not direct translations but are project-wide locks.
 | Rule | Canonical | Notes |
 |---|---|---|
 | Language code | ISO 639-1 (`en`, `zh`, `ja`, `ko`, ...) — NEVER use ISO 3166-1 country codes (`cn`, `us`) for language | `zh`, not `cn`. Locale variants (`zh-CN`, `zh-TW`) reserved for future regional splits. |
-| Sub-task naming in TodoWrite | Hyphenated `sub-task` (not `subtask`); use single-letter ordinal (Step 4a / Step 4b ...); no nested second-level (no Step 4a-1) | Per `/go` §Progress reporting. |
 | Sub-section title | Hyphenated `sub-section title` (not `subsection title`) | Per Tier B remediation. |
 | Skill heading | `# /<slug> — <title>` with em-dash separator (U+2014) | Used by every commands/*.md and skills/*/SKILL.md. |
 | Status block | `## Status` enum values: `PRE` / `POST` / `REVIEWED-PASS` / `REVIEWED-PARTIAL` / `REVIEWED-FAIL` / `DONE` / `BLOCKED` — always English regardless of `content_language` | These are protocol values consumed by `/post-check` and `/check-review`. |
@@ -240,11 +240,11 @@ These tokens stay literal regardless of `content_language` — they are protocol
 
 | Category | Examples |
 |---|---|
-| Slash commands | `/holo:init` `/holo:update` `/go` `/post-check` `/full-review` `/commit` `/push` `/forward` `/plan` `/todo` `/todo-add` `/run-prompt` `/recent-activity` `/monitor` `/branch-inventory` `/check-review` `/holo-release` `/ultrareview` |
+| Slash commands | `/holo:init` `/holo:update` `/go` `/post-check` `/full-review` `/commit` `/push` `/forward` `/plan` `/todo-check` `/todo-add` `/run-prompt` `/recent-activity` `/monitor` `/branch-inventory` `/check-review` `/holo-release` `/ultrareview` |
 | Frontmatter keys | `name:` `description:` |
 | Top-level config sections | `## Background processes` `## Protected branch prefixes` `## Main branch policy` `## Do-not-commit paths` `## Source directories` `## Data contract directories` `## Example artifact directories` `## Core component keywords` `## Sensitive content placeholder rules` `## Timezone` `## Language` `## Activity sources` |
 | Cross-file anchor headers (§-referenced) | `## Logging` `## Cross-File Alignment` `## Identifier Renames` `## Single Source of Truth` `## Generic Placeholders` `## Naming and Identifiers` `## Data Separation` `## Git` `## Post-Change Checklist` (`ai_context/conventions.md`); `## Format` (`ai_context/decisions.md`) — referenced as `§<name>` from other files; translating breaks the anchor. |
-| Todo_list protocol headers | `## In Progress` `## Next` `## Discussing (Undecided)` `## Index (auto-generated; do not hand-edit)` `## File guide` `### Index maintenance` `## Completed` `## Abandoned` `## Format` (`docs/todo_list.md` / `docs/todo_list_archived.md`) — literal-matched by `/todo-add`, `/todo`, `/go`, `/holo:init` grep filters. |
+| Todo_list protocol headers | `## In Progress` `## Next` `## Discussing (Undecided)` `## Index (auto-generated; do not hand-edit)` `## File guide` `### Index maintenance` `## Completed` `## Abandoned` `## Format` (`docs/todo_list.md` / `docs/todo_list_archived.md`) — literal-matched by `/todo-add`, `/todo-check`, `/go`, `/holo:init` grep filters. |
 | CLAUDE / AGENTS expected pairs literals | `Claude Entry Point` ↔ `Agent Entry Point`; `auto-loaded by Claude` ↔ `auto-loaded by coding agents`; `Sync with AGENTS.md` ↔ `Sync with CLAUDE.md`; `` This file and `AGENTS.md` `` ↔ `` This file and `CLAUDE.md` ``; `"Claude Entry Point"` ↔ `"Agent Entry Point"` — the canonical EN form (`scripts/holo_update_check.py:_EN_EXPECTED_PAIRS`, the fallback when no variant skeleton ships CLAUDE/AGENTS). Variant CLAUDE/AGENTS pairs are derived per-variant via `_derive_expected_pairs` from that variant's own line-by-line diff; the **structural invariant** is "CLAUDE.md and AGENTS.md differ at exactly the same N line positions" — the token `AGENTS.md` / `CLAUDE.md` inside the H2 stays English (filename literal) but the rest of the H2 phrasing may be translated. |
 | §Language fields | `content_language` `conversation_language` `auto` |
 | Plugin payload paths | `.claude-plugin/` `commands/` `skills/` `hooks/` `scripts/` `templates/project-skeleton/` `.agents/skills/` |
