@@ -74,6 +74,7 @@ Concrete operations the AI or user performs.
 | 复述 | restate | "L3 directives restate the language contract at each output step". |
 | 反向翻译 | back-translation | The 4th review-agent role: translate the English back to Chinese and diff against the original. |
 | 行动 vs. 加载 | Acting vs. Loading | CLAUDE.md / AGENTS.md H2 — distinguishing action on user request vs. context-loading reads. |
+| 回答 vs. 动手 | Answer vs. Act | CLAUDE.md / AGENTS.md H2 — per-turn gate: a question gets an answer only; acting needs a request in the user's latest message. |
 | 稀释自查 | Dilution Self-Check | CLAUDE.md / AGENTS.md H2 — long-session forgetting check before file edits. |
 | 范围检查 | scope check | Dilution Self-Check sub-question 1 — am I doing exactly what the user asked. |
 | 对齐检查 | alignment check | Dilution Self-Check sub-question 3 — Cross-File Alignment table consult. |

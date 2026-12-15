@@ -35,6 +35,28 @@ field names stay English regardless.
   skill output / new code comments)
 - `conversation_language: auto` — AI ↔ user turns
 
+## Answer vs. Act <!-- holo:heading -->
+
+<!-- holo:section start -->
+Applies to **every** turn. Decide from the user's **latest message**:
+
+- **A question** (why / whether / what would happen) → answer, then
+  stop: the answer is the whole task. Read-only lookups are fine. If
+  the answer opens up something to do, close with one line — what it
+  would change, how long it takes, what it affects — and leave the
+  decision to the user. Unsure whether it is a question or a request →
+  treat it as a question.
+- **A request** (do / change / continue; "can you change X?" counts) →
+  carry it out without re-confirming it (a skill's own asks still
+  apply).
+
+Acting means editing files, changing git state (commits included), or
+starting jobs and runs (validation runs included). Consent covers what
+it names: "first list X" covers the listing only, an earlier yes does
+not carry past a later question, and a leaning inside a question ("but
+the parameters didn't change?") is not an instruction.
+<!-- holo:section end -->
+
 ## Session Start: Read ai_context/ Once <!-- holo:heading -->
 
 <!-- holo:section start -->
@@ -78,6 +100,10 @@ and wait — do not fix proactively.
 ## Dilution Self-Check <!-- holo:heading -->
 
 <!-- holo:section start -->
+Before any edit, commit, or run: which sentence in the user's latest
+message asks for it? If you cannot quote one → do not act (see
+§Answer vs. Act).
+
 Long sessions cause silent forgetting. Before editing code, schema, or
 docs — and after any task-type switch — pause and answer:
 
