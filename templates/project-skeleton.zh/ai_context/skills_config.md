@@ -2,9 +2,10 @@
 
 <!-- holo:section start -->
 按需由 skill 加载，不在会话开始时默认加载。每个 `## …` 标题
-必须存在 — 缺失即大声失败（段级例外在段体内自行声明；详见
-`## Timezone`）。段体写 `(none)` = skill 跳过相关步骤；列出的
-路径在磁盘上不存在则大声失败。
+必须存在 — 缺失即大声失败。段体写 `(none)` = skill 跳过相关步骤；
+列出的路径在磁盘上不存在则大声失败。段级例外在段体内自行声明
+（详见 `## Background processes`、`## Do-not-commit paths`、
+`## Timezone`）。
 
 布局（Option A）：描述性 prose + 契约句留在
 `<!-- holo:section start/end -->` 内（plugin canonical，
@@ -17,7 +18,9 @@ plugin 升级时会被替换）；可配置 bullet / 字段值放在 sentinel
 
 <!-- holo:section start -->
 供 skill 检测"本分支 / worktree 上是否有在跑的长任务？"，避免
-打扰它。
+打扰它。`Process artifacts` / `Process logs` 的条目是运行中任务的
+输出位置（路径或模式）：磁盘上不存在的条目表示那里还没有输出 ——
+不算漂移，不停下。
 <!-- holo:section end -->
 
 - pgrep patterns:
@@ -51,6 +54,9 @@ push 默认值等）。skill 不再跨分支自动合并 —
 
 <!-- holo:section start -->
 在 `.gitignore` 默认之上，本项目专属、绝不可被 commit 的路径。
+条目是与改动集比对的匹配模式，不是 skill 要读取的路径：磁盘上
+不存在的条目（如运行时才生成的目录）什么也匹配不到 —— 不停下，
+也不提示。
 <!-- holo:section end -->
 
 - `(none)`
@@ -127,10 +133,10 @@ plugin 内的 `docs/architecture/smart-merge.md`。
 
 <!-- holo:section start -->
 用户可恢复的持久备份，由 `take_snapshot()`（位于
-`scripts/holo_update_check.py`）**在任何覆写之前**写入 —— sentinel
-块内容漂移自动修复（`/holo:update` Reconcile.Step 5a）、init 期
-CONFLICT 覆写路径（`/holo:init` Reconcile.Step 3）和
-`/compress-ai-context` Step 4a / 7a 的 plan-freeze 快照都写到这里。
+`scripts/holo_update_check.py`）**在任何覆写之前**写入 —— Reconcile
+core 的 smart-merge / 覆写步骤（Reconcile.Step 5a，`/holo:update`
+与 `/holo:init` 共用）和 `/compress-ai-context` Step 4a / 4.5b /
+7a 的 plan-freeze 快照都写到这里。
 布局：`<root>/<YYYY-MM-DD>_<HHMMSS>_<slug>/<original-path>`。bullet
 值与 `target_root`（仓根，**不是** skill CWD）拼接；绝对路径原样
 返回，相对路径拼接后做 `normpath` 规范化（用户若有意写入 `../`

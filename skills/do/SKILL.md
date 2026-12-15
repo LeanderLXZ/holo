@@ -30,7 +30,7 @@ Track the steps so the run cannot lose its place:
 
 Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-This skill uses: `## Sensitive content placeholder rules` (Step 1.2, only when a `docs/` or `ai_context/` file is edited), `## Timezone` (Step 2 timestamp), `## Activity sources.Change logs.Path` + `Filename time pattern` (Step 2 LOG path), `## Protected branch prefixes` (Step 3.0), `## Do-not-commit paths` (Step 3.2).
+This skill uses: `## Sensitive content placeholder rules` (Step 1.2, only when a `docs/` or `ai_context/` file is edited), `## Timezone` (Step 2 timestamp), `## Activity sources.Change logs.Path` + `Filename time pattern` (Step 2 LOG path), `## Protected branch prefixes` (Step 3.0), `## Do-not-commit paths` (Step 3.2; entries are match patterns; one absent on disk matches nothing — not drift).
 
 Then print one line: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)` — both values verbatim from §Language, the bracketed source in English, the leading words rendered in `conversation_language`. It plants the axes in your own output before Steps 1–3 pile up context.
 

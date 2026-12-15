@@ -2,10 +2,11 @@
 
 <!-- holo:section start -->
 Loaded on demand by skills, not at session start. Each `## …` header
-is mandatory — a missing header fails loud (per-section exceptions
-declare themselves in their body; see `## Timezone`). Body value
-`(none)` = skill skips the related step; listed paths that don't
-exist on disk fail loud.
+is mandatory — a missing header fails loud. Body value `(none)` =
+skill skips the related step; listed paths that don't exist on disk
+fail loud. Per-section exceptions declare themselves in their body
+(see `## Background processes`, `## Do-not-commit paths`,
+`## Timezone`).
 
 Layout (Option A): descriptive prose + contract sentences live
 INSIDE `<!-- holo:section start/end -->` (plugin canonical,
@@ -18,7 +19,10 @@ When porting to a new project, edit only the gap bullets.
 
 <!-- holo:section start -->
 Used by skills to detect "is there an in-flight long-running job on this
-branch / worktree?", so they don't disturb it.
+branch / worktree?", so they don't disturb it. `Process artifacts` /
+`Process logs` entries name where a running job writes (paths or
+patterns): an entry absent on disk means no output yet — not drift,
+no stop.
 <!-- holo:section end -->
 
 - pgrep patterns:
@@ -53,7 +57,10 @@ cross-branch synchronisation is an explicit user action via `/forward`.
 
 <!-- holo:section start -->
 Project-specific paths that must never be committed, on top of
-`.gitignore` defaults.
+`.gitignore` defaults. Entries are match patterns against the change
+set, not paths a skill reads: an entry absent on disk (e.g. a
+directory created only at run time) matches nothing — no stop, no
+warning.
 <!-- holo:section end -->
 
 - `(none)`
@@ -133,11 +140,11 @@ design: the holo plugin's `docs/architecture/smart-merge.md`.
 
 <!-- holo:section start -->
 Persistent user-restorable backups taken by `take_snapshot()` (in
-`scripts/holo_update_check.py`) **before any overwrite** —
-sentinel-block content drift auto-fix (`/holo:update` Reconcile.Step 5a),
-init-time CONFLICT overwrite path (`/holo:init` Reconcile.Step 3),
-and `/compress-ai-context` Steps 4a / 7a plan-freeze snapshots all
-write here. Layout: `<root>/<YYYY-MM-DD>_<HHMMSS>_<slug>/<original-path>`.
+`scripts/holo_update_check.py`) **before any overwrite** — the
+Reconcile core smart-merge / overwrite step (Reconcile.Step 5a,
+shared by `/holo:update` and `/holo:init`) and `/compress-ai-context`
+Steps 4a / 4.5b / 7a plan-freeze snapshots all write here. Layout:
+`<root>/<YYYY-MM-DD>_<HHMMSS>_<slug>/<original-path>`.
 Bullet value joins with `target_root` (repo root, **not** skill CWD);
 absolute paths are returned as-is, and relative paths are normalized
 post-join (a `../` prefix can escape `target_root` if the user

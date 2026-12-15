@@ -35,7 +35,7 @@ The source is always `git branch --show-current`. `/forward` takes no source arg
 
 Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-This skill uses: `## Protected branch prefixes` (Step 2 🔒 class), `## Background processes` (Step 2 ⚙️ class).
+This skill uses: `## Protected branch prefixes` (Step 2 🔒 class), `## Background processes` (Step 2 ⚙️ class; artifact / log entries are run-time outputs; one absent on disk means no output yet — not drift).
 
 ## Step 1: Pre-check
 

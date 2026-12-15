@@ -23,7 +23,7 @@ Parse rule: the first token shaped like `{N}min` / `{N}s` / `{N}m` / plain numbe
 
 Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-This skill uses: `## Background processes` (§2 process inventory), `## Timezone` (§3 per-round timestamp), `## Language` (both axis values, for every report, alert and the final summary).
+This skill uses: `## Background processes` (§2 process inventory; artifact / log entries are run-time outputs; one absent on disk means no output yet — not drift), `## Timezone` (§3 per-round timestamp), `## Language` (both axis values, for every report, alert and the final summary).
 
 `## Background processes` being `(none)` or empty has its own rule here: look in `$ARGUMENTS` for an ad-hoc PID / process pattern / log path. None there either → tell the user that no monitoring target is declared in `## Background processes` and none was given in `$ARGUMENTS`, so there is nothing to watch; stop.
 

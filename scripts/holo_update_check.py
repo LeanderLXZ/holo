@@ -127,20 +127,22 @@ def take_snapshot(target_root: str, slug: str, file_paths: list[str]) -> str:
     where ``<snapshot_root>`` is resolved via ``_resolve_snapshot_root``
     (reads ``ai_context/skills_config.md ## File snapshots`` bullet;
     fallback ``<target_root>/logs/file_snapshots``). UTC timestamp via
-    ``datetime.now(timezone.utc)``; the default ``logs/`` is gitignored
-    on consumer projects (per the plugin's shipped ``.gitignore``) so
-    snapshots stay local and never reach ``main`` or any commit.
+    ``datetime.now(timezone.utc)``. The project skeleton's shipped
+    ``.gitignore`` does not ignore ``logs/file_snapshots/``: snapshots
+    are persistent, user-restorable backups, and the consumer project
+    decides whether to commit them.
 
     Used by:
 
-    - ``/holo:update --fix`` ``sentinel_layout_drift`` (sub_shape
-      ``block_content_drift``) auto-fix branch (snapshot consumer file
-      before overwriting its sentinel block with plugin canonical
-      body).
-    - ``/holo:init`` Step 3.1 CONFLICT ``overwrite`` path for ``.md``
-      files (snapshot consumer file before replacing with template).
-    - ``/compress-ai-context`` Steps 4a / 7a (plan-freeze snapshot
-      before any sub-agent or coordinator ``Edit``).
+    - ``commands/update.md ## Reconcile core`` Step 5a, shared by
+      ``/holo:update`` and ``/holo:init`` (snapshot the conflict files
+      before a smart-merge or overwrite write; slug
+      ``holo-reconcile-smart-merge``).
+    - ``/compress-ai-context`` Steps 4a / 4.5b / 7a (plan-freeze
+      snapshot before any sub-agent or coordinator ``Edit``).
+
+    ``fix_section_content_drift`` also calls it, but that primitive is
+    not wired into any flow.
 
     ``file_paths`` may be absolute or relative to ``target_root``;
     absolute paths get rebased to the target_root-relative form
@@ -156,7 +158,7 @@ def take_snapshot(target_root: str, slug: str, file_paths: list[str]) -> str:
     ``/path/to/target/logs/file_snapshots/2026-05-21_023045_holo-update``
     when the default path is in effect, otherwise the configured
     ``<snapshot_root>/...`` form). Callers surface this path so the
-    user knows where to restore from if the auto-fix overwrote
+    user knows where to restore from if the write overwrote
     something they wanted to keep. Snapshot dir is created lazily —
     when ``file_paths`` is empty, the function still returns the
     would-be path but does NOT create the directory (no-op).

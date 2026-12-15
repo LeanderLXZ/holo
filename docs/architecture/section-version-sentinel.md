@@ -304,7 +304,8 @@ consumer and plugin v2:
 - If byte-identical → no-op.
 - If byte-different → overwrite consumer's block content with plugin
   v2's block content. Pre-overwrite snapshot of the consumer file is
-  written to `<snapshot_root>/<YYYY-MM-DD>_<slug>/<original-path>` for
+  written to
+  `<snapshot_root>/<YYYY-MM-DD>_<HHMMSS>_<slug>/<original-path>` for
   rollback (default `<snapshot_root>` = `logs/file_snapshots/`,
   configurable per `ai_context/skills_config.md ## File snapshots`;
   see "Snapshot" below).

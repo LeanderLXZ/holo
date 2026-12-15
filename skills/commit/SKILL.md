@@ -27,7 +27,7 @@ Track the steps so the run cannot lose its place:
 
 Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-This skill uses: `## Do-not-commit paths` (Step 2 safety net).
+This skill uses: `## Do-not-commit paths` (Step 2 safety net; entries are match patterns; one absent on disk matches nothing — not drift).
 
 ## Step 1: Change scope + commit mode
 

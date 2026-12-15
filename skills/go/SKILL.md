@@ -53,7 +53,7 @@ At each point in the table run `python3 <notify> emit --type <type> --run-id <PR
 
 **0a — Load skills config.** Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
 
-This skill uses `## Background processes`, `## Do-not-commit paths`, `## Timezone`, `## Sensitive content placeholder rules`, `## Data contract directories` and `## Activity sources`, each named where a step uses it.
+This skill uses `## Background processes` (artifact / log entries are run-time outputs; one absent on disk means no output yet — not drift), `## Do-not-commit paths` (entries are match patterns; one absent on disk matches nothing — not drift), `## Timezone`, `## Sensitive content placeholder rules`, `## Data contract directories` and `## Activity sources`, each named where a step uses it.
 
 **0b — Lock the work location.** Contract of `/go`: **Step 0 asks once** (work location, plus an extra check if any); **Steps 1–5 never ask mid-run**; **Step 6** may ask once more (worktree follow-up). `/go` never switches branch on its own — that is the user's pick here.
 
