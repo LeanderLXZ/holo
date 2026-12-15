@@ -12,7 +12,7 @@ MAINTENANCE — 编辑本文件前请先阅读。
    - 目标每条 ≤ 5 行，更长的细节推到链接的来源里（docs/<topic>.md）。
    - 不要压缩或改动与当前编辑无关的内容。
 6. 表格形式是永久的 —— 直接填 cell。若某 cell 内容溢出可读性，把细节推到链接的文档（`docs/<topic>.md`）并把 cell 摘要保持一行。
-7. Sentinel 纪律（参见 CLAUDE.md §plugin 管理段）：sentinel `<!-- holo:section start/end -->` 内的内容是 plugin canonical，`/holo:update` 会覆写；项目专属新增内容写在 sentinel 之外的 gap 里。
+7. Sentinel 纪律（参见 CLAUDE.md §plugin 管理段）：sentinel `<!-- holo:section start/end -->` 内的内容是 plugin canonical，plugin 升级时会被替换；项目专属新增内容写在 sentinel 之外的 gap 里。
 -->
 <!-- holo:section end -->
 

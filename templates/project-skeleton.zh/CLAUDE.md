@@ -4,21 +4,10 @@
 本文件由 Claude 在会话开始时自动加载。保持简短 ——
 详细上下文放在 `ai_context/`，不在此处。
 
-> **plugin 管理段（sentinel 契约）。** 段头带 `<!-- holo:heading -->`
-> + 段内被 `<!-- holo:section start --> ... <!-- holo:section end -->`
-> 包裹的内容是 plugin canonical 内容。plugin 升级时（`/holo:update`），
-> 这些区域通过 extract-and-reformat smart-merge 用新 plugin 模板重填 ——
-> 用户内容（sentinel 之间的 gap）保留；plugin canonical 内容（sentinel
-> 内）跟随新模板。**不可退出**：删除 marker 不会"分离"段所有权 ——
-> 下一次 `/holo:update` 会通过 extract-and-reformat smart-merge
-> 重新对齐 sentinel 结构（详见 `ai_context/decisions.md` §Skill
-> Implementation #18）。需要永久自定义段内容的 consumer 请 fork 整个
-> plugin。完整设计见 `docs/architecture/section-version-sentinel.md`。
->
-> **sentinel `<!-- holo:section start/end -->` 内的编辑会在下一次
-> `/holo:update` 时被覆写。** 项目专属新增内容必须写在
-> `<!-- holo:section end -->` 到下一个 sentinel-start /
-> heading-sentinel 之间的 gap 里。
+> **plugin 管理段。** 带 `<!-- holo:heading -->` 的段头和
+> `<!-- holo:section start/end -->` 之间的内容属于 plugin canonical：
+> plugin 升级时会被替换，删掉 marker 也不能让该段脱离管理。项目专属
+> 内容写在 sentinel 块之间的 gap 里。
 <!-- holo:section end -->
 
 ## 语言 <!-- holo:heading -->

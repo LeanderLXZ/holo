@@ -8,7 +8,7 @@ MAINTENANCE — 编辑本文件前请先阅读。
 4. 只描述当前设计 —— 不写"legacy / deprecated / formerly / renamed from"。
 5. 不出现真实产品 / 客户 / 私有内容名称 —— 使用结构性占位符。
 6. 本文件 + `docs/decisions.md` 是一对 lockstep —— 同编号、同主题分节；改其一必须同步改另一个（若项目在 §Cross-File Alignment 维护行，可把这一对登记为一行）。
-7. Sentinel 纪律（参见 CLAUDE.md §plugin 管理段）：sentinel `<!-- holo:section start/end -->` 内的内容是 plugin canonical，`/holo:update` 会覆写；项目专属新增内容写在 sentinel 之外的 gap 里。
+7. Sentinel 纪律（参见 CLAUDE.md §plugin 管理段）：sentinel `<!-- holo:section start/end -->` 内的内容是 plugin canonical，plugin 升级时会被替换；项目专属新增内容写在 sentinel 之外的 gap 里。
 -->
 <!-- holo:section end -->
 

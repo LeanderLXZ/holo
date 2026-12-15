@@ -12,7 +12,7 @@ This file is an index for fast project follow-up, not a detailed manual.
    - Aim for ≤ 5 lines per entry, and push longer detail to the linked source (docs/<topic>.md).
    - Do not compress or touch content unrelated to the current edit.
 6. Table form is permanent — populate cells in place. If a cell's content overflows readability, push the detail to a linked doc (`docs/<topic>.md`) and keep the cell summary one line.
-7. Sentinel discipline (see CLAUDE.md §Plugin-managed sections): content inside `<!-- holo:section start/end -->` is plugin-canonical and overwritten on `/holo:update`; project-specific additions go in the gap between sentinels.
+7. Sentinel discipline (see CLAUDE.md §Plugin-managed sections): content inside `<!-- holo:section start/end -->` is plugin-canonical and replaced on plugin upgrade; project-specific additions go in the gap between sentinels.
 -->
 <!-- holo:section end -->
 

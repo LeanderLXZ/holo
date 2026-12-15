@@ -429,20 +429,19 @@ def _consumer_content_lang(target_root: str) -> str:
     if value == "cn":
         sys.exit(
             "ai_context/skills_config.md §Language: content_language='cn' "
-            "is not ISO 639-1; use 'zh' per docs/requirements.md §15."
+            "is not ISO 639-1; use 'zh'."
         )
     if "-" in value:
         sys.exit(
             f"ai_context/skills_config.md §Language: content_language="
             f"'{value}' is a locale variant; locale variants are "
-            "reserved for future regional splits per "
-            "docs/requirements.md §15. Use a bare ISO 639-1 code."
+            "reserved for future regional splits. Use a bare ISO 639-1 code."
         )
     if not re.fullmatch(r"[a-z]{2}", value):
         sys.exit(
             f"ai_context/skills_config.md §Language: content_language="
             f"'{value}' is not a valid ISO 639-1 code (expected 2 "
-            "lowercase letters per docs/requirements.md §15)."
+            "lowercase letters)."
         )
     return value
 
@@ -474,20 +473,19 @@ def _consumer_conversation_lang(target_root: str) -> str:
     if value == "cn":
         sys.exit(
             "ai_context/skills_config.md §Language: conversation_language='cn' "
-            "is not ISO 639-1; use 'zh' per docs/requirements.md §15."
+            "is not ISO 639-1; use 'zh'."
         )
     if "-" in value:
         sys.exit(
             f"ai_context/skills_config.md §Language: conversation_language="
             f"'{value}' is a locale variant; locale variants are "
-            "reserved for future regional splits per "
-            "docs/requirements.md §15. Use a bare ISO 639-1 code or 'auto'."
+            "reserved for future regional splits. Use a bare ISO 639-1 code or 'auto'."
         )
     if not re.fullmatch(r"[a-z]{2}", value):
         sys.exit(
             f"ai_context/skills_config.md §Language: conversation_language="
             f"'{value}' is not a valid ISO 639-1 code (expected 2 "
-            "lowercase letters or 'auto' per docs/requirements.md §15)."
+            "lowercase letters or 'auto')."
         )
     return value
 
@@ -915,13 +913,21 @@ def fix_missing_field(target_root: str, findings: list[dict]) -> int:
     return count
 
 
+# A REQUIRED `<...>` placeholder token (`<project-name>`); the leading
+# letter keeps `<!-- holo:heading -->` markers out.
+_PLACEHOLDER_TOKEN_RE = re.compile(r"<[A-Za-z][^<>]*>")
+
+
 def _derive_expected_pairs(skel_root: str) -> list[tuple[str, str]] | None:
     """Build expected_pairs from a skeleton's CLAUDE.md ↔ AGENTS.md line diff.
 
     Returns the list of (CLAUDE-side substring, AGENTS-side substring) tuples
     formed by aligning the two files line-by-line and recording every position
-    where they differ. Returns None when either file is absent in this
-    skeleton (caller should fall back to the EN-canonical hardcoded list).
+    where they differ. Each side keeps only the text after its last
+    placeholder token: the consumer has filled the placeholder in (H1
+    `# <project-name> — Claude Entry Point`), so the whole template line would
+    never match as a substring. Returns None when either file is absent in
+    this skeleton (caller should fall back to the EN-canonical hardcoded list).
     """
     cl_path = os.path.join(skel_root, "CLAUDE.md")
     ag_path = os.path.join(skel_root, "AGENTS.md")
@@ -931,8 +937,17 @@ def _derive_expected_pairs(skel_root: str) -> list[tuple[str, str]] | None:
     ag = open(ag_path, encoding="utf-8").read().splitlines()
     pairs: list[tuple[str, str]] = []
     for i in range(min(len(cl), len(ag))):
-        if cl[i] != ag[i] and cl[i].strip() and ag[i].strip():
-            pairs.append((cl[i].strip(), ag[i].strip()))
+        if cl[i] != ag[i]:
+            # Drop the heading marker too, so a consumer H1 without it
+            # still matches.
+            s1 = _PLACEHOLDER_TOKEN_RE.split(
+                _HOLO_HEADING_MARKER_RE.sub("", cl[i]))[-1].strip()
+            s2 = _PLACEHOLDER_TOKEN_RE.split(
+                _HOLO_HEADING_MARKER_RE.sub("", ag[i]))[-1].strip()
+            # An empty or shared fragment would mark unrelated lines as
+            # expected and hide real diffs.
+            if s1 and s2 and s1 != s2:
+                pairs.append((s1, s2))
     return pairs
 
 
@@ -1787,9 +1802,14 @@ def _block_unified_diff_summary(plugin: str, consumer: str, max_lines: int = 6) 
 
 
 def sentinel_layout_drift_check(
-    plugin_root: str, target_root: str, baseline_root: str | None = None
+    plugin_root: str, target_root: str, baseline_root: str | None = None,
+    other_agents: str = "yes",
 ) -> list[dict]:
     """Unified sentinel-layout drift detection.
+
+    `other_agents="no"` (cross-agent surface declined — decisions.md #32)
+    skips `AGENTS.md`, so a present-but-opted-out `AGENTS.md` never
+    reaches the smart-merge ask.
 
     Subsumes the historical `heading_drift_check` (consumer-orphan
     marker-bearing headings) and `section_content_drift_check` (sentinel
@@ -1864,6 +1884,8 @@ def sentinel_layout_drift_check(
     findings: list[dict] = []
     for f in sorted(glob.glob(f"{skel}/**/*.md", recursive=True)):
         rel = os.path.relpath(f, skel)
+        if other_agents == "no" and rel == "AGENTS.md":
+            continue
         target = os.path.join(target_root, rel)
         if not os.path.exists(target):
             continue  # missing_template covers absent files
@@ -2385,9 +2407,10 @@ def run_check(
     other_agents: str = "yes",
 ) -> dict:
     # other_agents="no" gates the cross-agent surface (AGENTS.md + the
-    # .agents/skills/ mirror): the five checks below skip AGENTS.md / the
-    # mirror so neither is flagged or (via --fix) created. See decisions.md #32.
-    return {
+    # .agents/skills/ mirror): the six checks below skip AGENTS.md / the
+    # mirror so neither is flagged, merged or (via --fix) created. See
+    # decisions.md #32.
+    findings = {
         "plugin_root": plugin_root,
         "target_root": os.path.abspath(target_root),
         "baseline_root": baseline_root,
@@ -2415,9 +2438,18 @@ def run_check(
         "legacy_skip_marker": legacy_skip_marker_check(target_root),
         "decisions_fat_format": decisions_fat_format_check(target_root),
         "sentinel_layout_drift": sentinel_layout_drift_check(
-            plugin_root, target_root, baseline_root
+            plugin_root, target_root, baseline_root, other_agents
         ),
     }
+    # A file with sentinel_layout_drift goes to smart-merge, which rebuilds
+    # it on the template's heading list and so restores its missing
+    # sections; a --fix TODO stub appended first would only hand the merger
+    # a duplicate unmarked heading.
+    merged = {d["rel"] for d in findings["sentinel_layout_drift"]}
+    findings["missing_section"] = [
+        m for m in findings["missing_section"] if m["rel"] not in merged
+    ]
+    return findings
 
 
 def total_drift(findings: dict) -> int:
@@ -2764,8 +2796,7 @@ def main() -> None:
             "this path replaces the plugin-tree resolver for every "
             "baseline-aware finding category. Used by Reconcile.Step 4 "
             "to point at Step 2a's tmp-translated template tree for "
-            "non-shipped-variant content_language consumers. See "
-            "docs/architecture/drift-detection.md §Baseline root override."
+            "non-shipped-variant content_language consumers."
         ),
     )
     parser.add_argument(
@@ -2778,8 +2809,7 @@ def main() -> None:
             "'no' treats both as out of scope — AGENTS.md is excluded from "
             "template/section/claude_agents checks and the mirror is "
             "skipped, so neither is created on --fix nor flagged. Reconcile "
-            "core passes the user's /holo:init|/holo:update answer. See "
-            "docs/architecture/drift-detection.md + decisions.md #32."
+            "core passes the user's /holo:init|/holo:update answer."
         ),
     )
     args = parser.parse_args()

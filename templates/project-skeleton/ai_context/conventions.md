@@ -11,7 +11,7 @@ This file is an index for fast project follow-up, not a detailed manual.
    - Compactness must not sacrifice accuracy or completeness — never drop important information just to fit the length target.
    - Aim for ≤ 5 lines per entry, and push longer detail to the linked source (docs/<topic>.md).
    - Do not compress or touch content unrelated to the current edit.
-6. Sentinel discipline (see CLAUDE.md §Plugin-managed sections): content inside `<!-- holo:section start/end -->` is plugin-canonical and overwritten on `/holo:update`; project-specific additions go in the gap between sentinels.
+6. Sentinel discipline (see CLAUDE.md §Plugin-managed sections): content inside `<!-- holo:section start/end -->` is plugin-canonical and replaced on plugin upgrade; project-specific additions go in the gap between sentinels.
 -->
 <!-- holo:section end -->
 
@@ -91,8 +91,6 @@ Per-cell discipline — each cell ≤ 1 line / ≤ ~120 chars:
   step-by-step. **Delete** such content; do NOT migrate it to
   `docs/architecture/` (moving bloat between directories does not fix
   the bloat).
-
-Framing rationale: see the decisions archive (`docs/decisions.md` §Skill Implementation).
 
 Table shape (header only — fill rows in the gap below):
 

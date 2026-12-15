@@ -82,9 +82,9 @@ Initialized = any of these exists: `CLAUDE.md` at top level · `AGENTS.md` at to
 
 ```
 Hint: this project is already initialized. If you only want non-destructive
-structural sync after a plugin upgrade (add missing template files / section
-headers / skills_config fields with `_(TODO)_` stubs, regenerate
-.agents/skills/ mirror (when opted in), re-align sentinel-aware drift via smart-merge),
+structural sync after a plugin upgrade (add missing template files /
+skills_config fields with `_(TODO)_` stubs, regenerate .agents/skills/ mirror
+(when opted in), re-align sentinel-aware drift and missing sections via smart-merge),
 `/holo:update` is the lighter tool — it skips the Round 1 / 2 / 3 Q&A and
 the REQUIRED `<...>` substitution loop. Both `/holo:init` and `/holo:update`
 flow through the same `## Reconcile core` SOP, so the per-file landing
@@ -92,14 +92,14 @@ decisions you'll see are identical; continue with `/holo:init` only if you
 intend to re-walk the bootstrap questions.
 ```
 
-**1.4 Ask whether to build the cross-agent surface** (`ai_context/decisions.md` #32)
+**1.4 Ask whether to build the cross-agent surface**
 
 One question gates both `AGENTS.md` (the non-Claude entry doc) and the `.agents/skills/` skills mirror — together the "cross-agent surface" for other AI runtimes. Use **<ask tool>** to ask one question:
 
 > Generate the compatibility files for other AI agents (Codex / Cursor and other non-Claude runtimes)? They are `AGENTS.md` (the entry doc, a mirror of `CLAUDE.md`) and the `.agents/skills/` skills mirror (each skill's `SKILL.md` plus the assets it references; plugin `commands/` are not mirrored). `No` prepares the project for Claude Code only and creates neither.
 
 - `No` (recommended default): the project is Claude-only — neither `AGENTS.md` nor `.agents/skills/` is created. `CLAUDE.md` is created regardless.
-- `Yes`: build both. `mkdir -p .agents/skills/` right away, so the empty directory exists before Reconcile.Step 4 runs: drift detection then reports `agents_sync.missing` (one per skill `SKILL.md` + one per bundled skill asset; plugin `commands/` are not mirrored — `ai_context/decisions.md` #30) and Reconcile.Step 5b's `--fix` populates the mirror (`SKILL.md` via `expected_mirror_content()`, assets byte-for-byte). `AGENTS.md` is landed by Reconcile like any template file. Step 7.4 verifies the mirror.
+- `Yes`: build both. `mkdir -p .agents/skills/` right away, so the empty directory exists before Reconcile.Step 4 runs: drift detection then reports `agents_sync.missing` (one per skill `SKILL.md` + one per bundled skill asset; plugin `commands/` are not mirrored) and Reconcile.Step 5b's `--fix` populates the mirror (`SKILL.md` via `expected_mirror_content()`, assets byte-for-byte). `AGENTS.md` is landed by Reconcile like any template file. Step 7.4 verifies the mirror.
 
 Record the choice as `<other_agents>` (`yes` / `no`); Step 4 passes it to Reconcile. On `no`, `AGENTS.md` is not landed and every `AGENTS.md` action in Steps 5 and 7 is skipped.
 
@@ -215,7 +215,7 @@ Use `Edit` to write the recorded values into the landed files. When `<other_agen
 
 **Language config write-back (three sinks)** — write `<content_language>` and `<conversation_language>` into:
 
-1. `ai_context/skills_config.md §Language` (the canonical source, `ai_context/decisions.md` §Language Configuration #17) — the gap-territory bullets outside the sentinel block.
+1. `ai_context/skills_config.md §Language` (the canonical source) — the gap-territory bullets outside the sentinel block.
 2. `CLAUDE.md §Language` — the gap-territory backticked bullets `- \`content_language: <value>\`` + `- \`conversation_language: <value>\``, positioned OUTSIDE the `<!-- holo:section start/end -->` block (the read-cache for the AI's session-start awareness).
 3. `AGENTS.md §Language` — byte-identical to `CLAUDE.md §Language` except the Sync-section title direction.
 
@@ -269,7 +269,7 @@ After both answers, **immediately** use `Edit` to write to disk, in `content_lan
 
 Three categories; only (a) gates completion:
 
-(a) Re-run the Step 5.1 grep and list any remaining `<...>` — **the count must be 0**. REQUIRED `<...>` blocks are filled by Step 0 + Step 2 + Step 5.4 + the Step 6 `Auto-scan` / `Manual input` paths; PROGRESSIVE sections never had `<...>` (they ship with `_(none yet — ...)_` markers). If > 0 → error and stop: a Step 2 / Step 5.4 / Step 6 write missed its target file — a bug, not user discretion. Schema rationale: `docs/decisions.md` §Skill Implementation #15.
+(a) Re-run the Step 5.1 grep and list any remaining `<...>` — **the count must be 0**. REQUIRED `<...>` blocks are filled by Step 0 + Step 2 + Step 5.4 + the Step 6 `Auto-scan` / `Manual input` paths; PROGRESSIVE sections never had `<...>` (they ship with `_(none yet — ...)_` markers). If > 0 → error and stop: a Step 2 / Step 5.4 / Step 6 write missed its target file — a bug, not user discretion.
 
 (b) PROGRESSIVE marker inventory — `grep -rn '_(none yet — delete this marker once content is added)_' CLAUDE.md AGENTS.md ai_context/ docs/ 2>/dev/null` lists every PROGRESSIVE section still empty. Informational only: these are intentional empties and do not gate completion. Print them as one block so the user sees the remaining onboarding surface.
 
@@ -277,15 +277,15 @@ Three categories; only (a) gates completion:
 
 **7.2 skills_config.md self-check**
 
-`Read` `ai_context/skills_config.md` and check that all required section headers exist (per `ai_context/conventions.md §skills_config.md schema → Required headers`). Any header missing → error and stop (Reconcile or Step 5 damaged the file).
+`Read` `ai_context/skills_config.md` and check that all required section headers exist — every `## ` header of `${CLAUDE_PLUGIN_ROOT}/templates/project-skeleton/ai_context/skills_config.md` is required. Any header missing → when `ai_context/skills_config.md` is a `sentinel_layout_drift` entry in Reconcile's `remaining_drift` (the user kept it unmerged at Q-conflict), warn — name the missing headers and say that skills reading them stop until this file is smart-merged — and continue; otherwise error and stop (Reconcile or Step 5 damaged the file).
 
 **7.3 CLAUDE.md / AGENTS.md sync check** (only when `<other_agents>` = Yes)
 
-`diff CLAUDE.md AGENTS.md` — the files should differ only on the first line (`# <project-name> — Claude Entry Point` vs `Agent Entry Point`). Any other differing line → warn (Step 5 updated only one side, or smart-merge wrote asymmetrically).
+Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/holo_update_check.py" --json --other-agents yes` once — 7.4 reads the same output — and check `claude_agents.unexpected_diffs`. Do not hand-diff the pair: the template pair differs by design on several lines (title, the "auto-loaded by" line, the sync section), and the script already treats those as expected. Empty → pass. Non-empty → warn and list each entry (Step 5 updated only one side, or smart-merge wrote asymmetrically).
 
 **7.4 `.agents/skills/` mirror verification** (only when `<other_agents>` = Yes)
 
-Verify that Reconcile.Step 5b's `--fix` populated the mirror: re-run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/holo_update_check.py" --json --other-agents yes` and assert `agents_sync.stale / missing / asset_orphan` are all empty (this covers each `SKILL.md` and its bundled assets — `stale` / `missing` carry `source_type="asset"` items). `agents_sync.orphan` is not required empty — orphans are kept by design (`commands/update.md` Reconcile.Step 4); show any as informational. Any other inconsistency → error listing the diverging paths, and stop.
+Verify that Reconcile.Step 5b's `--fix` populated the mirror: from the 7.3 script output (`--json --other-agents yes`), assert `agents_sync.stale / missing / asset_orphan` are all empty (this covers each `SKILL.md` and its bundled assets — `stale` / `missing` carry `source_type="asset"` items). `agents_sync.orphan` is not required empty — orphans are kept by design (`commands/update.md` Reconcile.Step 4); show any as informational. Any other inconsistency → error listing the diverging paths, and stop.
 
 **7.5 Summary print**
 
@@ -322,7 +322,7 @@ Use **<ask tool>** to ask one question — `ai_context/decisions.md` has N entri
 1. **Migrate now (Recommended)** — chain into the **`/compress-ai-context`** skill; its Step 1 probe re-detects the entries and its Step 4.5 runs the migration under its own snapshot + numbering-lockstep machinery. User-chosen handoff — `/holo:init` itself never rewrites decisions entries. The chained run's own commit ask may be declined; Step 8 below covers every write of this whole run.
 2. **Later, manually** — print one line: the entries are left as they are; run `/compress-ai-context` later to migrate; `/holo:update` offers this again on every run until it is done.
 
-Same contract and rationale as `/holo:update` Step 3.5 (an explicit user gate is required — `docs/decisions.md` #6).
+Same contract and rationale as `/holo:update` Step 3.5 (an explicit user gate is required).
 
 ## Step 8: Commit offer
 
@@ -338,7 +338,7 @@ Use **<ask tool>** to ask one question — `/holo:init` has generated the projec
 ## Constraints
 
 - **Do not touch non-template files**: existing files outside the template paths are left alone, by this shell's own writes (Steps 5 and 6) as well as by Reconcile (whose Step 2b language scan is limited to its canonical manifest).
-- **Placeholder marker conventions (three-bucket schema)** — rationale in `docs/decisions.md` §Skill Implementation #15:
+- **Placeholder marker conventions (three-bucket schema)**:
   - **REQUIRED** `<...>` syntax: filled by Step 0 (Language) or Step 2 (Project basics) or Step 5.4 (deterministic AI-infer) or the Step 6 `Auto-scan` / `Manual input` paths. Step 7.1(a) gates residue = 0.
   - **PROGRESSIVE** `_(none yet — delete this marker once content is added)_` line: the template ships with this marker; the user deletes it when adding first content. Not reported as drift, not gated.
   - **INFERRED**: same `<...>` syntax as REQUIRED, filled by Step 5.4 from probed repo state without a user ask.

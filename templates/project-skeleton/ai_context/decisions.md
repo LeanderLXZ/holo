@@ -8,7 +8,7 @@ This file is the INDEX of decisions, not the decisions themselves.
 4. Describe the current design only — no "legacy / deprecated / formerly / renamed from".
 5. No real product / customer / private-content names — use structural placeholders.
 6. This file + `docs/decisions.md` are one lockstep pair — same numbering, same theme sections; change either and the other moves in the same pass (record the pair as a §Cross-File Alignment row if your project maintains rows there).
-7. Sentinel discipline (see CLAUDE.md §Plugin-managed sections): content inside `<!-- holo:section start/end -->` is plugin-canonical and overwritten on `/holo:update`; project-specific additions go in the gap between sentinels.
+7. Sentinel discipline (see CLAUDE.md §Plugin-managed sections): content inside `<!-- holo:section start/end -->` is plugin-canonical and replaced on plugin upgrade; project-specific additions go in the gap between sentinels.
 -->
 <!-- holo:section end -->
 

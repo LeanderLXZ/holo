@@ -12,8 +12,8 @@ Thin user-entry shell around the shared **`## Reconcile core`** SOP defined late
 
 Rules that hold for the whole run:
 
-- **Detection and fix rules live only in `${CLAUDE_PLUGIN_ROOT}/scripts/holo_update_check.py`.** Nothing in this file re-implements them — no custom grep or comparison, no added filter or exclusion. A mis-detected case is fixed in the script (`docs/decisions.md` §Skill Implementation #5).
-- **Plugin-owned content is updated; user territory is preserved.** Plugin-owned = sentinel blocks, plugin canonical sections, the mirrored `.agents/skills/`. User territory = everything outside `<!-- holo:section start/end -->` blocks plus user-added non-marker headings (`docs/architecture/section-version-sentinel.md`).
+- **Detection and fix rules live only in `${CLAUDE_PLUGIN_ROOT}/scripts/holo_update_check.py`.** Nothing in this file re-implements them — no custom grep or comparison, no added filter or exclusion. A mis-detected case is fixed in the script.
+- **Plugin-owned content is updated; user territory is preserved.** Plugin-owned = sentinel blocks, plugin canonical sections, the mirrored `.agents/skills/`. User territory = everything outside `<!-- holo:section start/end -->` blocks plus user-added non-marker headings (`${CLAUDE_PLUGIN_ROOT}/docs/architecture/section-version-sentinel.md`).
 - **This command never runs `git add` / `git commit`.** Step 4 offers a handoff to `/commit`.
 
 | Step | Role | Asks | Writes |
@@ -39,11 +39,11 @@ Track the steps so a long run cannot lose its place:
 - **No such tool** → print one line `Step N: <title>` in `conversation_language` on entering each step. No checkbox block.
 - A skipped step is never silent: print `Step N skipped (reason: …)`. Step 3.5 is not a skipped step when `migration_pending` is false — it was never registered.
 
-**<ask tool>**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes → list questions + options in the response and let the user answer in one pass. Question text and option labels in this file state the intent in English; render them in `conversation_language`.
+**<ask tool>**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond; max 4 options per question); other runtimes → list questions + options in the response and let the user answer in one pass. Question text and option labels in this file state the intent in English; render them in `conversation_language`.
 
 ## Step 0: Load skills config
 
-Read `ai_context/skills_config.md` for the two sections this command uses. The stop-on-missing-header contract other skills apply does not apply here: repairing a missing file or header is this command's own job (Reconcile.Step 3 copies a missing file, Reconcile.Step 5b's `--fix` appends a missing section), so both sections have a fallback and nothing in this step stops the run.
+Read `ai_context/skills_config.md` for the two sections this command uses. The stop-on-missing-header contract other skills apply does not apply here: repairing a missing file or header is this command's own job (Reconcile.Step 3 copies a missing file, Reconcile.Step 5 restores a missing section), so both sections have a fallback and nothing in this step stops the run.
 
 - `## Language` → `content_language` (Reconcile input; the script reads the same bullet itself to pick the template baseline) and `conversation_language`. File, section or bullet missing → `content_language=en`, `conversation_language=auto` — the script's own fallback.
 - `## Tmp directory` → `<tmp_root>` for Reconcile.Step 2a and Step 5a; its value and fallback are stated at Reconcile.Step 2a.
@@ -65,7 +65,7 @@ Initialized = any of these exists: `CLAUDE.md` at top level · `AGENTS.md` at to
 
 `test -d .git && git status --short`; dirty → print a warning but do not stop (nothing is committed by this command; Reconcile.Step 2b has its own clean-tree gate for in-place translation).
 
-**1.4 Cross-agent surface question** (`ai_context/decisions.md` #32)
+**1.4 Cross-agent surface question**
 
 Probe the current state first: `test -f AGENTS.md` (and `test -d .agents/skills`). Use **<ask tool>** to ask one question, with the **presence-based default** as the `Recommended` option:
 
@@ -135,7 +135,7 @@ Use **<ask tool>** to ask one question — `ai_context/decisions.md` has N entri
 1. **Migrate now (Recommended)** — chain into the **`/compress-ai-context`** skill. Its Step 1 probe re-detects the fat entries and its Step 4.5 runs the migration under its own machinery (snapshot → verbatim move to `docs/decisions.md` → index distillation → numbering-lockstep gate). This is a user-chosen handoff: `/holo:update` itself never rewrites decisions entries, and the chained skill's own asks and gates apply. That run ends with `/compress-ai-context`'s own commit ask — declining there is fine, Step 4 below covers every write of this whole run.
 2. **Later, manually** — print one line: the entries are left as they are; run `/compress-ai-context` later to migrate; `/holo:update` offers this again on every run until it is done.
 
-Why the gate sits here: the migration is irreversible LLM semantic work on user-territory content, so it needs an explicit user decision (`docs/decisions.md` #6), and offering it in the flow restores conformance in one pass instead of leaving a printed pointer for the user to notice.
+Why the gate sits here: the migration is irreversible LLM semantic work on user-territory content, so it needs an explicit user decision, and offering it in the flow restores conformance in one pass instead of leaving a printed pointer for the user to notice.
 
 ## Step 4: Commit offer
 
@@ -154,7 +154,7 @@ Shared SOP: `/holo:update` Step 2 and `/holo:init` Step 4 both run it, and neith
 
 > **Language**: the caller owns the axes (`/holo:update`: `skills_config.md §Language`; `/holo:init`: its Step 0 answers) and passes `content_language` in. Everything Reconcile writes to disk follows `content_language`. Its asks, the bucket-3 print and the `[lang-translate]` lines are user-facing → the caller's `conversation_language`.
 
-> **Every sub-agent brief ends with** (Step 2 translation chain and Step 5a smart-merge alike): (a) "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`" — sub-agents do not inherit the axes, and the end of the brief is where they hold best (`ai_context/decisions.md` §Language Configuration #16); (b) the files it reads, by path — nothing else is loaded. Model and effort per `CLAUDE.md` / `AGENTS.md` §Delegation, never above your own: the translation writer and its reviewers can go one tier down; the glossary check takes the smallest; the smart-merge agent that merges user content (Agent 1) inherits yours; its reviewers can go one tier down.
+> **Every sub-agent brief ends with** (Step 2 translation chain and Step 5a smart-merge alike): (a) "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`" — sub-agents do not inherit the axes, and the end of the brief is where they hold best; (b) the files it reads, by path — nothing else is loaded. Model and effort per `CLAUDE.md` / `AGENTS.md` §Delegation, never above your own: the translation writer and its reviewers can go one tier down; the glossary check takes the smallest; the smart-merge agent that merges user content (Agent 1) inherits yours; its reviewers can go one tier down.
 
 **Signature**:
 
@@ -173,7 +173,7 @@ Reconcile(target_root, plugin_root, mode, content_language, other_agents) →
 - `plugin_root` — `${CLAUDE_PLUGIN_ROOT}`.
 - `mode` — `"update"` or `"init-post-bootstrap"`. The only difference: `init-post-bootstrap` expects many `NEW` files (the skeleton is being landed), `update` expects most files present (`NEW` > 0 means the plugin added files since the last init).
 - `content_language` — ISO 639-1 code, the consumer's target language.
-- `other_agents` — `"yes"` | `"no"`, the caller's cross-agent-surface answer (`AGENTS.md` + `.agents/skills/` mirror; `ai_context/decisions.md` #32). It acts in two places: the Step 1 inventory and the script `<flags>` stated in Step 4. Default `"yes"`.
+- `other_agents` — `"yes"` | `"no"`, the caller's cross-agent-surface answer (`AGENTS.md` + `.agents/skills/` mirror). It acts in two places: the Step 1 inventory and the script `<flags>` stated in Step 4. Default `"yes"`.
 
 **Precondition** (the caller enforces it): the project is initialized — at least one of `CLAUDE.md` / `AGENTS.md` / `ai_context/` exists.
 
@@ -205,13 +205,15 @@ Bring two sides into `content_language`. Translation work uses **the 4-agent tra
 
 `<tmp_root>` comes from `skills_config.md ## Tmp directory`: the `Smart-merge tmp root:` value joined with `target_root` (template default `./tmp/holo/`). File or section absent, or `(none)` → `${TMPDIR:-/tmp}/holo-tmp-<YYYY-MM-DD>_<HHMMSS>/` with a one-line warning.
 
+Every `<YYYY-MM-DD>_<HHMMSS>` stamp in these tmp paths is UTC (`date -u '+%Y-%m-%d_%H%M%S'`), not the `## Timezone` clock — the same clock as the `take_snapshot` directories, so one run's staging and snapshot paths line up.
+
 Result per template file: a `resolved-template-path` in `content_language` (canonical, variant, or tmp-translated).
 
 **Step 2b — consumer existing-file side** (per Step 1 `EXISTING` file). Restrict to the **canonical manifest**: `CLAUDE.md`, `AGENTS.md`, `ai_context/**/*.md`, `docs/todo_list.md`, `docs/architecture/**/*.md`. Do not scan user business docs.
 
 For each such file:
 
-- CJK ratio = `(count of 一-龥 chars) / (count of all non-whitespace chars)`. `> 30 %` → the file is `zh`; `≤ 30 %` → `en`.
+- CJK ratio = `(count of 一-龥 chars) / (count of all non-whitespace chars)`. `> 10 %` → the file is `zh`; `≤ 10 %` → `en`. The threshold sits low on purpose: paths, identifiers and sentinel markers count as non-CJK, so a zh file can fall well below 30 %, while an en file stays near 0 %.
 - Detected language ≠ `content_language` → add to `mismatch_list`.
 
 If `mismatch_list` is non-empty, **ask once** via `<ask tool>`:
@@ -219,12 +221,12 @@ If `mismatch_list` is non-empty, **ask once** via `<ask tool>`:
 > Detected `N` template-manifest file(s) in language `<detected>` that do not match the target `content_language=<content_language>`. Translate them in place to `<content_language>` before continuing?
 
 - **`Yes — translate`** (recommended for clean state): one in-place translation work item per mismatched file.
-- **`No — keep existing language`** (mixed state accepted): skip; the files keep their language. A mismatch alone is not a smart-merge trigger (`docs/architecture/smart-merge.md` §Trigger conditions); such a file still surfaces `sentinel_layout_drift` at Step 4 if its sentinel structure drifted independently.
+- **`No — keep existing language`** (mixed state accepted): skip; the files keep their language. A mismatch alone is not a smart-merge trigger (`${plugin_root}/docs/architecture/smart-merge.md` §Trigger conditions); such a file still surfaces `sentinel_layout_drift` at Step 4 if its sentinel structure drifted independently.
 - **`Show files`** (informational): print the file list with detected language + per-file CJK ratio, then re-ask the Yes/No question.
 
 **Clean-tree gate on the Yes path**: run `git status --short`. Non-empty → stop: "Working tree is dirty. Translation is irreversible without git history rollback. Commit or stash your changes first, then re-run `/holo:update` (or `/holo:init`)." Git is the only safety net for an in-place translation; there is no `--force` escape.
 
-**en/zh only**: the CJK heuristic is binary. When `content_language` is neither `en` nor `zh`, Step 2b is skipped silently and the mixed state is accepted as on the No path; per-file mismatch then shows at Step 4 as `sentinel_layout_drift` / `missing_section` for the maintainer to reconcile by hand.
+**en/zh only**: the CJK heuristic is binary. When `content_language` is neither `en` nor `zh`, Step 2b is skipped silently and the mixed state is accepted as on the No path; per-file mismatch then shows at Step 4 as `sentinel_layout_drift` for the maintainer to reconcile by hand.
 
 **Dispatch**: collect ALL work items from Step 2a (template translations) and the Step 2b Yes path (in-place translations) into one pool and dispatch them in ONE parallel batch — no `batch_size` cap; runtime / quota guards take over if concurrency saturates. Each item is a self-contained chain that parallelizes its own Phase 2.
 
@@ -264,7 +266,7 @@ python3 "${plugin_root}/scripts/holo_update_check.py" --target <target_root> --p
 **`<flags>` — identical on all three script invocations of this run** (this `--json`, Step 5b's `--fix --json`, Step 5b's post-fix `--json`):
 
 - `--other-agents <other_agents>`. On `no` the script excludes `AGENTS.md` + the `.agents/skills/` mirror from every check, so `--fix` neither recreates `AGENTS.md` as `missing_template` nor touches a present mirror. Leaving the flag off one invocation would re-flag `AGENTS.md` and contradict the Step 1 inventory.
-- `--baseline-root <tmp_root>/<YYYY-MM-DD>_<HHMMSS>/templates/` — only when Step 2a scheduled on-the-fly template translations this run (`content_language` has no shipped `templates/project-skeleton.<lang>/` variant). The script's baseline-aware categories then compare against the tmp-translated tree instead of the canonical EN fallback. en/zh consumers ship their variant: omit the flag and the script uses its default plugin-tree resolver. A different baseline between invocations produces a spurious "post-fix drift remains" anomaly. Details: `docs/architecture/drift-detection.md` §Baseline root override.
+- `--baseline-root <tmp_root>/<YYYY-MM-DD>_<HHMMSS>/templates/` — only when Step 2a scheduled on-the-fly template translations this run (`content_language` has no shipped `templates/project-skeleton.<lang>/` variant). The script's baseline-aware categories then compare against the tmp-translated tree instead of the canonical EN fallback. en/zh consumers ship their variant: omit the flag and the script uses its default plugin-tree resolver. A different baseline between invocations produces a spurious "post-fix drift remains" anomaly.
 
 The script prints this JSON structure — the **interface contract**:
 
@@ -318,18 +320,18 @@ The script prints this JSON structure — the **interface contract**:
 **Categorize each finding into one of three buckets**:
 
 1. **Conflict-triggering** (→ Step 5a smart-merge):
-   - `sentinel_layout_drift`, any sub_shape (`missing_sentinel` / `partial_sentinel` / `heading_drift` / `block_content_drift`) — the dispatch is sub_shape-agnostic (`docs/architecture/smart-merge.md`).
+   - `sentinel_layout_drift`, any sub_shape (`missing_sentinel` / `partial_sentinel` / `heading_drift` / `block_content_drift`) — the dispatch is sub_shape-agnostic (`${plugin_root}/docs/architecture/smart-merge.md`).
    - File-body language mismatch is **not** in this bucket: Step 2b handled it, and this step runs on the post-Step-2b state. A mismatched file the user chose not to translate surfaces here only if its sentinel structure also drifted.
 2. **Deterministic-fixable** (→ Step 5b `--fix`):
-   - `agents_sync.stale` / `agents_sync.missing` / `agents_sync.asset_orphan` (`stale` / `missing` include `source_type="asset"` items — non-SKILL.md skill assets; `asset_orphan` = a mirror asset whose plugin source is gone, deleted by `--fix`). `agents_sync.orphan` — a whole skill the plugin no longer ships, or the consumer's own skill under `.agents/skills/` — is **display-only**: `--fix` never deletes it and lists it in `fix_counts.orphan_kept` instead (`ai_context/decisions.md` #30).
+   - `agents_sync.stale` / `agents_sync.missing` / `agents_sync.asset_orphan` (`stale` / `missing` include `source_type="asset"` items — non-SKILL.md skill assets; `asset_orphan` = a mirror asset whose plugin source is gone, deleted by `--fix`). `agents_sync.orphan` — a whole skill the plugin no longer ships, or the consumer's own skill under `.agents/skills/` — is **display-only**: `--fix` never deletes it and lists it in `fix_counts.orphan_kept` instead.
    - `missing_template` (markdown templates that were `NEW` are already copied by Step 3; what remains here is non-markdown templates or gaps only the script's check found — both go through `--fix`'s template copy).
-   - `missing_section`, `missing_field`, `gitignore_missing_lines`.
-   - `claude_agents_lang_drift` — always standalone: the axis bullets live in gap territory outside the sentinel block (`ai_context/decisions.md §Language Configuration #17`), so the script's field-level `fix_claude_agents_lang_drift` sync handles every case.
+   - `missing_section` (the script reports it only for files without `sentinel_layout_drift`; in a file that goes to smart-merge, the merge restores the section), `missing_field`, `gitignore_missing_lines`.
+   - `claude_agents_lang_drift` — always standalone: the axis bullets live in gap territory outside the sentinel block, so the script's field-level `fix_claude_agents_lang_drift` sync handles every case.
 3. **Display-only by design** (→ Step 5c, no ask, no execution):
    - `claude_agents.unexpected_diffs` (CLAUDE↔AGENTS asymmetric guidance; the script never auto-merges it — unlike the §Language bullet sync above).
    - `lang_mirror_drift` (variant template directory parity; an auto-fix would delete legitimate translations or copy English into a translated variant. The maintainer reconciles through a translation pass — the Step 2a chain or a dedicated `/full-review` round).
    - `legacy_skip_marker` (outside `--fix` scope).
-   - `decisions_fat_format` (entries in `ai_context/decisions.md` not in the two-tier index form — old single-file entries, or entries whose statement grew back past the 200-character ceiling; `docs/decisions.md` #35. Moving the full text into `docs/decisions.md` and distilling the index line is LLM semantic work owned by `/compress-ai-context`'s format-migration step).
+   - `decisions_fat_format` (entries in `ai_context/decisions.md` not in the two-tier index form — old single-file entries, or entries whose statement grew back past the 200-character ceiling. Moving the full text into `docs/decisions.md` and distilling the index line is LLM semantic work owned by `/compress-ai-context`'s format-migration step).
    - `missing_l1_directive` / `l1_directive_drift` (skill-body prose; fixed via `/go` on the affected skill body).
 
 Build `<conflict_files>` = the set of file paths in bucket 1.
@@ -342,17 +344,16 @@ Build `<conflict_files>` = the set of file paths in bucket 1.
 
 **Compose the batched ask** (max 4 questions per `<ask tool>` call; both questions fit):
 
-- **Q-conflict** (only when `len(<conflict_files>) ≥ 1`) — the Layer 1 aggregate ask of `docs/architecture/smart-merge.md`. One question, 5 options:
+- **Q-conflict** (only when `len(<conflict_files>) ≥ 1`) — the Layer 1 aggregate ask of `${plugin_root}/docs/architecture/smart-merge.md`. One question, 4 options:
   1. Smart-merge all — dispatch the 4-sub-agent chain for each file in `<conflict_files>`.
   2. Overwrite all with new plugin version — snapshot, then overwrite each file with the resolved new plugin template content.
-  3. Keep all existing files (no merge) — leave each conflict file as-is.
+  3. Keep all existing files (skip merge) — leave each conflict file as-is; sections the new template added stay missing.
   4. Per-file confirmation → Layer 2 ask per file (4 options each: smart-merge / overwrite with new plugin / keep (no merge) / skip current file). When `len(<conflict_files>) > 3` the Layer 2 fan-out emits `ceil(N/4)` `<ask tool>` batches.
-  5. Skip this step — skip smart-merge entirely.
 - **Q-fixable** (only when bucket 2 ≠ ∅) — `Auto-fix all` / `Skip all` for the deterministic-fixable findings, with categories + counts shown inline. One question, 2 options.
 
 Send Q-conflict + Q-fixable in **one batched `<ask tool>` call**. Bucket-3 findings are printed inline above the ask block — there is no question for them.
 
-**Execution order — Step 5b first, then Step 5a, sequential, never concurrent.** Both can write the same consumer file: a `CLAUDE.md` may carry a gap-territory `claude_agents_lang_drift` (5b) and a sentinel-block `sentinel_layout_drift` (5a), and concurrent writes would let the last writer win. With 5b first, the smart-merge merger sees the post-5b file — axis bullets synced, mirror populated, missing sections appended — and decides Covered-vs-Preserve on clean structural ground; its writes then layer on top, because it touches only sentinel-bracketed content and extracted preserve fragments, never the gap-territory bullets 5b just fixed.
+**Execution order — Step 5b first, then Step 5a, sequential, never concurrent.** Both can write the same consumer file: a `CLAUDE.md` may carry a gap-territory `claude_agents_lang_drift` (5b) and a sentinel-block `sentinel_layout_drift` (5a), and concurrent writes would let the last writer win. With 5b first, the smart-merge merger sees the post-5b file — axis bullets synced, mirror populated — and decides Covered-vs-Preserve on clean structural ground; its writes then layer on top, because it touches only sentinel-bracketed content and extracted preserve fragments, never the gap-territory bullets 5b just fixed.
 
 **Step 5b — deterministic `--fix`** (executes the Q-fixable answer):
 
@@ -369,15 +370,14 @@ Add each `fix_counts.orphan_kept` entry to `remaining_drift` so the caller's fin
 
 **Step 5a — smart-merge dispatch** (executes the Q-conflict answer after Step 5b completes):
 
-- Option 1 (Smart-merge all) → for each file in `<conflict_files>`, dispatch the 4 sub-agents per `docs/architecture/smart-merge.md` "4-sub-agent dispatch". Each brief carries: the paths of the consumer file (post-Step-5b state), the resolved new plugin template (from Step 2a) and the snapshot file; the sentinel marker rules from `docs/architecture/section-version-sentinel.md`; the smart-merge logic from `docs/architecture/smart-merge.md` (trigger condition / three-layer ask / Layer 3 orphan-content fallback / edge cases / Covered vs Preserve); the target `content_language`; and it ends with the dispatch line at the top of `## Reconcile core`. Agent 1 (merger + translator) returns the merged output to a staging path under `<tmp_root>`; Agents 2 / 3 / 4 verify (Agent 4 only when translation happened). Fix-loop = one Agent 1 retry on FAIL; a second FAIL surfaces the staging output + outstanding findings with the 3-option user ask of smart-merge.md "Failure surface".
+- Option 1 (Smart-merge all) → for each file in `<conflict_files>`, dispatch the 4 sub-agents per `${plugin_root}/docs/architecture/smart-merge.md` "4-sub-agent dispatch". Each brief carries: the paths of the consumer file (post-Step-5b state), the resolved new plugin template (from Step 2a) and the snapshot file; the sentinel marker rules from `${plugin_root}/docs/architecture/section-version-sentinel.md`; the smart-merge logic from `${plugin_root}/docs/architecture/smart-merge.md` (trigger condition / three-layer ask / Layer 3 orphan-content fallback / edge cases / Covered vs Preserve); the target `content_language`; and it ends with the dispatch line at the top of `## Reconcile core`. Agent 1 (merger + translator) returns the merged output to a staging path under `<tmp_root>`; Agents 2 / 3 / 4 verify (Agent 4 only when translation happened). Fix-loop = one Agent 1 retry on FAIL; a second FAIL surfaces the staging output + outstanding findings with the 3-option user ask of smart-merge.md "Failure surface".
 - Option 2 (Overwrite all) → snapshot first, then write each file with the resolved plugin template content.
 - Option 3 (Keep all) → no action.
 - Option 4 (Per-file) → Layer 2 ask, then per file: option 1 = smart-merge this file; option 2 = overwrite this file; options 3 / 4 leave it unchanged.
-- Option 5 (Skip) → no action.
 
 **Snapshot before any disk write**: for Layer 1 options 1 and 2 and Layer 2 options 1 and 2, run `take_snapshot(target_root, slug="holo-reconcile-smart-merge", file_paths=<conflict_files>)` first (Layer 2: the files picked for merge or overwrite); its directory is returned as `snapshot_dir` in Step 6.
 
-**Special case — non-target-language consumer file reaches Step 5a**: this arises only when the user picked `No` at Step 2b (the Yes path translated every mismatched file). A consumer file in a non-target language whose sentinel structure also drifted then enters `<conflict_files>`. Agent 1 receives the wrong-language file and, per `docs/architecture/smart-merge.md` §Edge cases §Covered vs Preserve translation interaction, translates the extracted preserve fragments on the way to the merged output; Agent 4 reviews each `translation_log` entry. The translation is scoped to the user-content fragments that need it — whole file bodies are never translated here.
+**Special case — non-target-language consumer file reaches Step 5a**: this arises only when the user picked `No` at Step 2b (the Yes path translated every mismatched file). A consumer file in a non-target language whose sentinel structure also drifted then enters `<conflict_files>`. Agent 1 receives the wrong-language file and, per `${plugin_root}/docs/architecture/smart-merge.md` §Edge cases §Covered vs Preserve translation interaction, translates the extracted preserve fragments on the way to the merged output; Agent 4 reviews each `translation_log` entry. The translation is scoped to the user-content fragments that need it — whole file bodies are never translated here.
 
 **Step 5c — display-only**:
 
@@ -392,7 +392,7 @@ Build the structured return value — this block is its single definition; calle
   write_counts: {
     merged:               <Step 5a Option 1/4 success count>,
     overwritten:          <Step 5a Option 2/4 success count>,
-    kept:                 <Step 5a Option 3/4/5 file count>,
+    kept:                 <Step 5a Option 3/4 file count>,
     failed:               <Step 5a Option 1/4 retry-still-FAIL count>,
     new_copied:           <Step 3 count>,
     deterministic_fixed:  <sum of the eight integer counters in fix_counts>
@@ -419,5 +419,5 @@ Return to the caller. Reconcile prints nothing user-facing on return.
 
 ## Constraints
 
-- After changing a finding category or a JSON shape in `scripts/holo_update_check.py`, sync the Reconcile.Step 4 contract block in this file and the other targets listed in `ai_context/conventions.md` §Cross-File Alignment.
+- After changing a finding category or a JSON shape in `scripts/holo_update_check.py`, sync the Reconcile.Step 4 contract block in this file and every other file that enumerates the categories.
 - To change how a file is landed, edit `## Reconcile core` above; do not copy its logic into the `/holo:init` shell.

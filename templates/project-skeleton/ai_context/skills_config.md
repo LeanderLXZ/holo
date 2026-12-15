@@ -9,7 +9,7 @@ exist on disk fail loud.
 
 Layout (Option A): descriptive prose + contract sentences live
 INSIDE `<!-- holo:section start/end -->` (plugin canonical,
-overwritten on `/holo:update`). Configurable bullets / field values
+replaced on plugin upgrade). Configurable bullets / field values
 live OUTSIDE the sentinel (user-territory, preserved by smart-merge).
 When porting to a new project, edit only the gap bullets.
 <!-- holo:section end -->
@@ -124,7 +124,7 @@ staging. Bullet value joins with `target_root` (repo root, **not**
 skill CWD). Section absent or `(none)` → fallback to
 `${TMPDIR:-/tmp}/holo-tmp-<YYYY-MM-DD>_<HHMMSS>/`. Distinct from
 `## File snapshots` (persistent user-restorable backups). Full
-design: `docs/architecture/smart-merge.md`.
+design: the holo plugin's `docs/architecture/smart-merge.md`.
 <!-- holo:section end -->
 
 - Smart-merge tmp root: `./tmp/holo/`
@@ -145,8 +145,7 @@ intentionally configures one — out-of-repo locations are NOT covered
 by the repo's `.gitignore`; use at your own risk). Section absent or
 `(none)` → graceful fallback to `<target_root>/logs/file_snapshots/`.
 Distinct from `## Tmp directory` (transient smart-merge staging,
-OS-cleanup-safe). Full design:
-`docs/architecture/drift-detection.md` §File snapshot path resolution.
+OS-cleanup-safe).
 <!-- holo:section end -->
 
 - File snapshot root: `./logs/file_snapshots/`

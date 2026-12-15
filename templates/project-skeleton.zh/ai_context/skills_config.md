@@ -8,7 +8,7 @@
 
 布局（Option A）：描述性 prose + 契约句留在
 `<!-- holo:section start/end -->` 内（plugin canonical，
-`/holo:update` 时被覆盖）；可配置 bullet / 字段值放在 sentinel
+plugin 升级时会被替换）；可配置 bullet / 字段值放在 sentinel
 外（用户领地，smart-merge 保留）。迁移到新项目时只编辑 gap 中
 的 bullet。
 <!-- holo:section end -->
@@ -117,8 +117,8 @@ smart-merge 临时工作空间，由 `## Reconcile core` SOP
 值与 `target_root`（仓根，**不是** skill CWD）拼接。本段缺失或
 `(none)` → 回退到
 `${TMPDIR:-/tmp}/holo-tmp-<YYYY-MM-DD>_<HHMMSS>/`。区别于
-`## File snapshots`（用户可恢复的持久备份）。完整设计：
-`docs/architecture/smart-merge.md`。
+`## File snapshots`（用户可恢复的持久备份）。完整设计：holo
+plugin 内的 `docs/architecture/smart-merge.md`。
 <!-- holo:section end -->
 
 - Smart-merge tmp root: `./tmp/holo/`
@@ -137,9 +137,7 @@ CONFLICT 覆写路径（`/holo:init` Reconcile.Step 3）和
 前缀可逃出 `target_root` —— 仓外位置不在本仓 `.gitignore` 覆盖
 范围内，用户自负其责）。本段缺失或 `(none)` → 优雅回退到
 `<target_root>/logs/file_snapshots/`。区别于 `## Tmp directory`
-（smart-merge 临时 staging，OS 清理安全）。完整设计：
-`docs/architecture/drift-detection.md` §File snapshot path
-resolution。
+（smart-merge 临时 staging，OS 清理安全）。
 <!-- holo:section end -->
 
 - File snapshot root: `./logs/file_snapshots/`

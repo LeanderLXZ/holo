@@ -4,24 +4,11 @@
 This file is auto-loaded by coding agents at session start. Keep it short —
 detailed context lives in `ai_context/`, not here.
 
-> **Plugin-managed sections (sentinel contract).** Headings carrying
-> `<!-- holo:heading -->` and bodies wrapped in
-> `<!-- holo:section start --> ... <!-- holo:section end -->` are
-> plugin canonical content. On plugin upgrade (`/holo:update`), these
-> regions are refilled from the new plugin template via extract-and-
-> reformat smart-merge — user content (gaps between sentinels) is
-> preserved; plugin canonical content (inside sentinels) follows the
-> new template. **No opt-out**: deleting a marker does not detach a
-> section — the next `/holo:update` re-aligns sentinel structure via
-> extract-and-reformat smart-merge (per `ai_context/decisions.md`
-> §Skill Implementation #18). Consumers needing a permanently
-> customized body fork the plugin. See
-> `docs/architecture/section-version-sentinel.md` for the full design.
->
-> **Edits inside `<!-- holo:section start/end -->` are overwritten on
-> the next `/holo:update`.** Project-specific additions must go in the
-> gap between `<!-- holo:section end -->` and the next sentinel-start
-> / heading-sentinel.
+> **Plugin-managed sections.** Headings marked `<!-- holo:heading -->`
+> and bodies inside `<!-- holo:section start/end -->` are plugin
+> canonical: plugin upgrades replace them, and removing a marker does
+> not opt a section out. Put project-specific additions in the gaps
+> between sentinel blocks.
 <!-- holo:section end -->
 
 ## Language <!-- holo:heading -->

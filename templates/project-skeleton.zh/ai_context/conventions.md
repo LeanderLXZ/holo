@@ -11,7 +11,7 @@
    - 精简的同时也要保证信息的准确性和有效性，不要为了精简而漏掉重要信息。
    - 目标每条 ≤ 5 行，更长的细节推到链接的来源里（docs/<topic>.md）。
    - 不要压缩或改动与当前编辑无关的内容。
-6. Sentinel 纪律（参见 CLAUDE.md §plugin 管理段）：sentinel `<!-- holo:section start/end -->` 内的内容是 plugin canonical，`/holo:update` 会覆写；项目专属新增内容写在 sentinel 之外的 gap 里。
+6. Sentinel 纪律（参见 CLAUDE.md §plugin 管理段）：sentinel `<!-- holo:section start/end -->` 内的内容是 plugin canonical，plugin 升级时会被替换；项目专属新增内容写在 sentinel 之外的 gap 里。
 -->
 <!-- holo:section end -->
 
@@ -83,8 +83,6 @@
   （regex 名 / dataclass 字段 / script 函数名）、"为什么有这行"
   笔记、内嵌 step-by-step。这类内容应 **删除**，**不要** 迁移到
   `docs/architecture/`（膨胀换房间并不能解决膨胀）。
-
-定位依据：见决策归档（`docs/decisions.md` §Skill Implementation）。
 
 下方表格的形状（仅表头 —— 用户在下方 gap 内补行）：
 
