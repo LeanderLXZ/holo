@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/LeanderLXZ/holo/releases"><img src="https://img.shields.io/badge/version-v2.0.0-blue" alt="Version"></a>
+  <a href="https://github.com/LeanderLXZ/holo/releases"><img src="https://img.shields.io/badge/version-v2.1.0-blue" alt="Version"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin-7857ED" alt="Claude Code Plugin">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/LeanderLXZ/holo?color=blue" alt="License: MIT"></a>
 </p>
@@ -105,7 +105,8 @@ from the new version:
 `/holo:init` (see [Quick Start](#-quick-start)) detects current state, copies
 the template (silent for new files, interactive `keep` / `overwrite` / `merge`
 for conflicts), asks a Step 0 language question plus three rounds of setup
-questions, and verifies that no `<...>` placeholders remain.
+questions and one opt-in notification offer, and verifies that no `<...>`
+placeholders remain.
 
 ### What it asks
 
@@ -115,6 +116,7 @@ questions, and verifies that no `<...>` placeholders remain.
 | Round 1 — Project basics | project name · 1–2 sentence project goal · main branch · timezone (Q2's answer fans out to README description + `plugin.json` description + `ai_context/project_background.md §Goal`) | No — required for skill bookkeeping |
 | Round 2 — Top-level directory classification | which directories are **source** / **data-contract** / **example-artifact** / **do-not-commit** | Conditional — only asked when extra directories exist (empty / standard skeleton → round skipped automatically) |
 | Round 3 — Doc bootstrap (`architecture.md` + `requirements.md`) | per file: **Auto-scan project** / **Manual input** / **Skip for now** | Yes via "Skip for now" — leaves `_(none yet — ...)_` markers in those files for progressive fill later |
+| Email notification offer | mail job events to you? — on **Yes**, your address | Yes — off by default; `/notify-setup` turns it on any time later |
 
 The two language axes shape every later skill invocation:
 
@@ -184,6 +186,7 @@ entry lives in its source file under [commands/](commands/) or
 | [`/update-docs`](skills/update-docs/SKILL.md) | Land conversation narrative into `ai_context/` + `docs/` files. |
 | [`/compress-ai-context`](skills/compress-ai-context/SKILL.md) | Prune stale + compress bloated entries across `ai_context/` (sentinel-aware, coordinator + scatter-gather, snapshot-on-plan-freeze, multi-axis verify + rollback ask). |
 | [`/save-chat`](skills/save-chat/SKILL.md) | Save the current (or a chosen slice of the) conversation to `logs/chats/` as a self-contained HTML. |
+| [`/notify-setup`](skills/notify-setup/SKILL.md) | Turn opt-in email notifications of job events on or off for this project, set the recipient, send a test mail. |
 
 **Review — audit your work:**
 
@@ -311,6 +314,35 @@ documentation of the contract for that section — including the
 exceptions to the fail-loud rule (`## Timezone` declares a system-tz
 fallback; `scripts/session_branch_check.sh` degrades gracefully when
 the section is missing, since it runs before any `/holo:init`).
+
+### Email notifications (opt-in)
+
+holo can mail you when a `/go` run starts, enters a phase, needs you,
+completes or fails. It is off until you turn it on with
+[`/notify-setup`](skills/notify-setup/SKILL.md) (or say yes when
+`/holo:init` offers it). Two pieces, neither of them in git:
+
+- `.holo.local.json` in the project root — the switch and your address,
+  written by `/notify-setup`; git-ignored, per project, per machine.
+- SMTP settings in your environment, set once per machine. Keep them in
+  a file only you can read, edited with an editor so the password stays
+  out of shell history:
+
+  ```bash
+  touch ~/.holo-smtp.env && chmod 600 ~/.holo-smtp.env
+  ${EDITOR:-nano} ~/.holo-smtp.env
+  #   export HOLO_SMTP_HOST=smtp.example.com
+  #   export HOLO_SMTP_USER=you@example.com
+  #   export HOLO_SMTP_PASSWORD='<app password>'
+  echo '[ -f ~/.holo-smtp.env ] && . ~/.holo-smtp.env' >> ~/.zshenv   # bash: ~/.bashrc
+  ```
+
+  Then start a new terminal (or reload your editor) so the agent picks
+  them up; `/notify-setup` walks you through this and checks the result.
+
+Subjects follow `[Holo Job] <project> <run_id> <event type>`, so a mail
+filter can decide what reaches your phone. Sending never blocks or
+fails a run; when a mail cannot go out you get one line in the session.
 
 ---
 

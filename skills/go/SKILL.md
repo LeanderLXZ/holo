@@ -31,6 +31,24 @@ Track the steps so a long run cannot lose its place:
 
 **<ask tool>**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes → list questions + options in the response and let the user answer in one pass.
 
+## Notifications
+
+Opt-in email reporting of this run's state — off unless the project has `.holo.local.json` (written by `/notify-setup`). **<notify>** = `${CLAUDE_PLUGIN_ROOT}/skills/notify-setup/scripts/holo_notify.py`; when `${CLAUDE_PLUGIN_ROOT}` is unset, `.agents/skills/notify-setup/scripts/holo_notify.py` in the project, else the same path under the installed plugin root. Script not found → skip every emit silently.
+
+At each point in the table run `python3 <notify> emit --type <type> --run-id <PRE log filename without .md> --phase <phase> --result "<one short sentence>"`. Add `--task-id <T-ID>` when this run serves a todo entry, `--action "<what the user must do>"` on `needs_human`, and `--agent` / `--model` / `--effort` with what you actually know about yourself — omit what you do not know, never guess.
+
+| `--type` | When | `--phase` |
+|---|---|---|
+| `started` | Step 1, once the PRE log is on disk | `pre` |
+| `phase` | on entering Step 3 / Step 5 / Step 6 | `verify` / `review` / `ship` |
+| `needs_human` | the run stops to wait for the user after `started` and before its terminal event (a "stop and report", a decision that is not yours to take) — emit before stopping | current phase |
+| `completed` | Step 6b, after the commit lands with `Status: DONE` — on the stash path only after 6c's `git stash pop` succeeded; a failed pop is a `needs_human` | `ship` |
+| `failed` | Step 6a writes `Status: BLOCKED`, or the run is abandoned after `started` | current phase |
+
+- Events are transitions of the run, each emitted once. **The end of a reply is not an event and is not completion.** The Step 0 ask and the Step 6c worktree question are not `needs_human`: the run has not started, or has already ended.
+- The script never fails the run — it always exits 0, writes no file and prints one `notify:` line. `notify: off` → skip the remaining emits of this run, silently. `notify: not sent (…)` → relay it once, then skip the remaining emits (a missing setting does not change mid-run). `notify: send failed (…)` → relay it in one line and keep emitting.
+- `--result` is disk-bound → `content_language`; no log excerpt, code or secret goes into it. The contract is owned by the script — `python3 <notify> --help` (event types, mail shape), `python3 <notify> emit --help` (flags).
+
 ## Step 0: Setup — load config + lock work location
 
 **0a — Load skills config.** Read `ai_context/skills_config.md` and apply the contract in its header: file or a required `##` header missing → stop and report what is missing; body `(none)` or empty → skip the related step; a listed path that does not exist → stop and report the drift.
@@ -81,6 +99,7 @@ If `git checkout` / `git worktree add` / the WIP commit / `git stash` fails → 
 
 - Filename: `<## Activity sources.Change logs.Path>/<.Filename time pattern with slug substituted>` (defaults: `logs/change_logs/` + `{YYYY-MM-DD}_{HHMMSS}_{slug}.md`). Timestamp per the `## Timezone` command template, or its declared fallback when missing. slug = short semantic English name.
 - Echo one line: `LOG: logs/change_logs/...md`.
+- Notify: once the PRE section is written, emit `started` (`## Notifications`).
 
 ```markdown
 # {slug}
@@ -119,6 +138,8 @@ Change schema, prompt, code, config per the discussion.
 
 ## Step 3: Verify
 
+Notify: emit `phase` · `verify` on entry (`## Notifications`).
+
 Run the checks declared in the PRE "Validation criteria" — each one, none silently dropped or substituted. Then, by what the diff requires:
 
 - **Nothing beyond the PRE criteria** when the diff touches **no executable code AND no data-contract file** (pure docs / ai_context / prompt-text / comments) → print `Step 3: PRE criteria only — no executable / data-contract change this round`. The criterion is the diff's file types, not a sense that it looks safe.
@@ -152,6 +173,8 @@ Authoring: follow the MAINTENANCE block atop each `ai_context/` file (compact en
 
 > **Language anchor reset**: Step 4 just wrote `content_language` text and sub-agent reports may come back in English. Before rendering anything to the user in this step, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language. Findings and the suggest-list are user-facing → `conversation_language` (labels `file:` / `line:` / `suggest segment:` stay English). An in-place fix follows the edited file's `content_language`.
 
+Notify: emit `phase` · `review` on entry (`## Notifications`).
+
 **Re-read the PRE log first.** After Steps 2–4 you have drifted from the original intent; recalibrate, and confirm you did what was planned, no more.
 
 **What one review covers**:
@@ -180,6 +203,8 @@ Never, because each multiplies cost without adding certainty: **a refuter agent 
 > **Protocol owner**: this step defines the POST template — the four section names below and the `Status: DONE | BLOCKED` transition from `PRE`. `/post-check` reads them and appends its `REVIEWED-*` state; same lockstep row as Step 1.
 >
 > **Language**: POST log + commit message → `content_language`. Then, before the wrap-up prose / `<ask tool>` prompt / final state line, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language — this is the last user-facing output of the run and it follows a disk write. Wrap-up text → `conversation_language` (`stash` / `worktree` / `HEAD` stay English).
+
+Notify (`## Notifications`): emit `phase` · `ship` on entry; then exactly one terminal event — `failed` right after 6a writes `Status: BLOCKED`, or `completed` after the 6b commit lands with `Status: DONE` (stash path: after 6c's pop succeeded).
 
 **6a — POST log.** Append to **the same file Step 1 created**:
 

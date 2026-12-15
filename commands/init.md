@@ -14,7 +14,7 @@ Thin user-entry shell around the shared **`## Reconcile core`** SOP defined in `
 
 No arguments and no mode flag: an empty directory, existing code and a previously initialized project all go through the same steps.
 
-**Ask rule (Step 0, Step 2, Step 3 when it has input, Step 6).** Every question these steps list is surfaced through `<ask tool>`, on a fresh init and a re-init alike, even when one answer looks obviously right. A default is shown as the `Recommended` option; it is never applied for the user, and skipping is the user's choice, never yours. Two things sit beside this rule without breaking it: Step 5.4 is a deterministic inferred fill that has no question by design, and Step 3 has nothing to ask when no extra top-level directory was probed. The single AI-driven fallback is in Step 6 (an `Auto-scan` that finds nothing), with the console line stated there.
+**Ask rule (Step 0, Step 2, Step 3 when it has input, Step 6, Step 6.5).** Every question these steps list is surfaced through `<ask tool>`, on a fresh init and a re-init alike, even when one answer looks obviously right. A default is shown as the `Recommended` option; it is never applied for the user, and skipping is the user's choice, never yours. Two things sit beside this rule without breaking it: Step 5.4 is a deterministic inferred fill that has no question by design, and Step 3 has nothing to ask when no extra top-level directory was probed. The single AI-driven fallback is in Step 6 (an `Auto-scan` that finds nothing), with the console line stated there.
 
 | Step | Role | Asks | Writes |
 |---|---|---|---|
@@ -25,6 +25,7 @@ No arguments and no mode flag: an empty directory, existing code and a previousl
 | Step 4 | invoke Reconcile core (`mode="init-post-bootstrap"`) | Reconcile's own | templates, mirror, `--fix`, merges |
 | Step 5 | REQUIRED placeholder substitution: 5.1 grep · 5.2 Round 1 + language sinks · 5.3 Round 2 · 5.4 inferred fills | — | landed files, each value as soon as it is ready |
 | Step 6 | Round 3 — doc bootstrap for `architecture.md` / `requirements.md` | 2 questions, always | per answer |
+| Step 6.5 | email notification offer (opt-in, default No) | 1, always; on `Yes` the `/notify-setup` asks | `.holo.local.json` on `Yes`, written by that skill's script |
 | Step 7 | verification 7.1–7.4 + summary print 7.5 | — | — |
 | Step 7.5 | decisions migration offer — only when `migration_pending` | 1 | via `/compress-ai-context` |
 | Step 8 | commit offer — only when `git status --short` is non-empty | 1 | via `/commit` |
@@ -33,7 +34,7 @@ No arguments and no mode flag: an empty directory, existing code and a previousl
 
 Track the steps so a long run cannot lose its place:
 
-- **Runtime has a structured progress tool** (Claude Code `TodoWrite` / Task tools, Codex `update_plan`) → register Step 0 ~ Step 8 before starting (`Step N: <title>`, all `pending`); on entering a step mark it `in_progress` and the previous one `completed`; close the last one at the end. Insert a `Step 7.5:` entry only when Reconcile's return carries `migration_pending`. Entries are user-facing → `conversation_language` (`Step N:` stays English). Do not also print progress lines in chat.
+- **Runtime has a structured progress tool** (Claude Code `TodoWrite` / Task tools, Codex `update_plan`) → register Step 0 ~ Step 8 before starting (`Step N: <title>`, all `pending`); on entering a step mark it `in_progress` and the previous one `completed`; close the last one at the end. `Step 6.5:` is always registered; insert a `Step 7.5:` entry only when Reconcile's return carries `migration_pending`. Entries are user-facing → `conversation_language` (`Step N:` stays English). Do not also print progress lines in chat.
 - **No such tool** → print one line `Step N: <title>` in `conversation_language` on entering each step. No checkbox block.
 - A skipped step is never silent: print `Step N skipped (reason: …)`. Step 7.5 is not a skipped step when `migration_pending` is false — it was never registered.
 
@@ -261,6 +262,21 @@ Use **<ask tool>** to ask 2 questions at once:
 
 After both answers, **immediately** use `Edit` to write to disk, in `content_language` (a `Manual input` answer arrives in the conversation's language — translate it). Auto-scan fallback, the one case where you fall back to `Skip for now` without the user picking it: when the survey is too thin to populate even one section, leave the markers and print `[round-3] auto-scan produced no actionable content for <file>; falling back to _(none yet)_ marker.` — the console line is what keeps the fallback visible. It does not extend to any other round.
 
+## Step 6.5: Email notification offer
+
+Opt-in, off by default, and the only time holo raises the subject: afterwards the setting changes only when the user runs `/notify-setup`. It sits after Step 4 because Reconcile is what guarantees the `*.local.json` ignore rule the config file relies on.
+
+**<notify>** = `${CLAUDE_PLUGIN_ROOT}/skills/notify-setup/scripts/holo_notify.py`. Run `python3 <notify> status` first; its `enabled:` line picks the question.
+
+Use **<ask tool>** to ask one question — send this project's job events (`/go` started / entered a phase / needs a person / completed / failed) to you by email? State in the question that it is a per-machine setting kept in a git-ignored `.holo.local.json`, and that sending needs SMTP settings in environment variables.
+
+- **Not enabled yet** → `No` (recommended default) / `Yes`.
+  - `No` → nothing is written; print one line: notifications stay off, `/notify-setup` turns them on later.
+  - `Yes` → read `${CLAUDE_PLUGIN_ROOT}/skills/notify-setup/SKILL.md` from disk and run its Steps 2–4 with **Enable** as the Step 2 answer: its ask collects the address; do not ask again whether to enable.
+- **Already enabled** (a re-init) → `Keep as is` (recommended) / `Change`. `Change` runs `/notify-setup` from its Step 2.
+
+That skill's refusal path (config path not git-ignored) ends the skill, not the init: report it and continue with Step 7. Record the outcome as `<notify_state>` — `off`, or `on → <address>` plus whether the test mail went out — for the 7.5 summary.
+
 ## Step 7: Wrap-up verification + final print
 
 > **Language**: Steps 4–6 just wrote `content_language` files and the checks below print English tool output. Before the report, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` (the Step 0 answers). The verification report, the summary and the Step 7.5 / Step 8 asks are user-facing → `conversation_language`; file paths and ISO 639-1 codes quoted in them stay verbatim.
@@ -302,6 +318,7 @@ Deterministic --fix counts (mirror generation + section/field appends + gitignor
 Snapshot:                 <snapshot_dir or "(none — fresh init or no smart-merge writes)">
 Translation log:          <count> work items processed during Reconcile.Step 2
 Remaining drift:          <count; then one line per `remaining_drift` entry: category + detail. Omit the row when empty>
+Email notification:       <notify_state from Step 6.5>
 
 Progressive sections still empty (M items; fill as the project evolves):
   <list from 7.1(b)>
@@ -337,7 +354,7 @@ Use **<ask tool>** to ask one question — `/holo:init` has generated the projec
 
 ## Constraints
 
-- **Do not touch non-template files**: existing files outside the template paths are left alone, by this shell's own writes (Steps 5 and 6) as well as by Reconcile (whose Step 2b language scan is limited to its canonical manifest).
+- **Do not touch non-template files**: existing files outside the template paths are left alone, by this shell's own writes (Steps 5 and 6) as well as by Reconcile (whose Step 2b language scan is limited to its canonical manifest). The one file outside the template set is the git-ignored `.holo.local.json`, written only on the user's `Yes` in Step 6.5 and only by the `/notify-setup` script.
 - **Placeholder marker conventions (three-bucket schema)**:
   - **REQUIRED** `<...>` syntax: filled by Step 0 (Language) or Step 2 (Project basics) or Step 5.4 (deterministic AI-infer) or the Step 6 `Auto-scan` / `Manual input` paths. Step 7.1(a) gates residue = 0.
   - **PROGRESSIVE** `_(none yet — delete this marker once content is added)_` line: the template ships with this marker; the user deletes it when adding first content. Not reported as drift, not gated.
