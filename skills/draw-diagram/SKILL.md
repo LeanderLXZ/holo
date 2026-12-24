@@ -1,6 +1,6 @@
 ---
 name: draw-diagram
-description: Draw polished diagrams — flowcharts, pipeline / process, agentic-loop, state-machine — as SVG / PNG / HTML in three themes (dark / light / mono-print). Triggers: flowchart / flow / pipeline / process diagram / agentic-loop / state-machine / workflow visualization.
+description: Draw polished diagrams — flowcharts, pipeline / process, agentic-loop, state-machine — as SVG / PNG / HTML in three themes (dark / light / mono-print). Triggers: flowchart / pipeline / process diagram / agentic-loop / state-machine / workflow visualization.
 ---
 
 > **Language**: per `ai_context/skills_config.md §Language` — disk-bound output (text labels / captions / notes written into the generated `.svg` / `.html` / `.png` diagram files) uses `content_language` unless the user's source material dictates otherwise; user-facing surface (chat prose / `AskUserQuestion` prompts and option labels / status lines) uses `conversation_language`. Diagram structural keywords, CSS class / role names, file paths, and code identifiers stay English regardless.

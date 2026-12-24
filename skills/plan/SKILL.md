@@ -26,7 +26,7 @@ triggers none of them.
   **not allowed**: git add / commit / push / pull / merge / checkout /
   reset, rm / mv / mkdir / touch, any other file write or mutating
   command, and network write requests (POST / PUT / DELETE)
-- **No writing skills**: `/go` / `/commit` / `/todo-add` /
+- **No writing skills**: `/go` / `/flow` / `/commit` / `/todo-add` /
   `/update-docs` / `/post-check` / `/full-review` and the like may touch
   files — do not trigger them
 - **No scratch files**: plan.md / draft.md / notes.md / .scratch — none

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/LeanderLXZ/holo/releases"><img src="https://img.shields.io/badge/version-v2.1.1-blue" alt="Version"></a>
+  <a href="https://github.com/LeanderLXZ/holo/releases"><img src="https://img.shields.io/badge/version-v2.2.0-blue" alt="Version"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin-7857ED" alt="Claude Code Plugin">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/LeanderLXZ/holo?color=blue" alt="License: MIT"></a>
 </p>
@@ -179,6 +179,7 @@ entry lives in its source file under [commands/](commands/) or
 | [`/plan`](skills/plan/SKILL.md) | Lock the current message into discuss-only mode. |
 | [`/do`](skills/do/SKILL.md) | **Lightweight** in-place edits for simple, small-scope changes. |
 | [`/go`](skills/go/SKILL.md) | **Full-flow** plan-to-ship ceremony for multi-file changes or anything touching `docs/` / `ai_context/`. |
+| [`/flow`](skills/flow/SKILL.md) | Run a list of todos **unattended**: all questions once at the start, a fresh `/go` session per todo in the background, one report of everything left for you. Claude Code only. |
 | [`/commit`](skills/commit/SKILL.md) | Drive-by commit of the current working tree, with safety-net checks. |
 | [`/push`](skills/push/SKILL.md) | Fast-forward push the current branch to its remote. |
 | [`/forward`](skills/forward/SKILL.md) | Merge the current branch into one or more sibling branches. |
@@ -318,7 +319,8 @@ the section is missing, since it runs before any `/holo:init`).
 ### Email notifications (opt-in)
 
 holo can mail you when a `/go` run starts, enters a phase, needs you,
-completes or fails. It is off until you turn it on with
+completes or fails, and when a `/flow` run is through or held up. It is
+off until you turn it on with
 [`/notify-setup`](skills/notify-setup/SKILL.md) (or say yes when
 `/holo:init` offers it). Two pieces, neither of them in git:
 

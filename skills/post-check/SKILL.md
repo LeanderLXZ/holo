@@ -88,7 +88,7 @@ Step 2 is yours: it needs one head holding all three accounts. For Steps 3–4 s
 
 Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify it yourself by reading the lines it cites — every High / Medium a sub-agent returns, before it enters the report); **two reviewers on the same files and dimension**; **a second audit round** (after fixes land, another `/post-check` is the user's call).
 
-> **Every sub-agent brief ends with**: (a) the log path and "read its PRE and POST sections first"; (b) "Reply in `conversation_language`=`<value>`; you are read-only — if you do write a disk artifact, use `content_language`=`<value>`"; (c) the `ai_context/` files it needs — it does not read the whole folder. Model and effort per `CLAUDE.md` / `AGENTS.md` §Delegation, never above your own: a correctness scan of consumers inherits yours; doc / `ai_context/` consistency can go one tier down; residue scans take the smallest.
+> **Every sub-agent brief ends with**: (a) the log path and "read its PRE and POST sections first"; (b) "Reply in `conversation_language`=`<value>`; you are read-only — if you do write a disk artifact, use `content_language`=`<value>`"; (c) the `ai_context/` files it needs — it does not read the whole folder. Every sub-agent that checks code, `ai_context/` or docs runs at your own model and effort — leave both unset (naming another model also drops your effort level). Only mechanical work, such as a residue scan, takes a small model (`CLAUDE.md` / `AGENTS.md` §Delegation).
 
 ## Step 2: Track 1 — three-way reconciliation + validation spot-check
 

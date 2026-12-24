@@ -136,9 +136,17 @@ Change schema, prompt, code, config per the discussion.
 - Consult the Cross-File Alignment table in `ai_context/conventions.md` (when present) to list linked files up front.
 - A doc or sibling file you notice mid-implementation goes into the PRE log's **Execution deviations** and is handled in Step 4. Chasing it now is how a change drifts.
 
+**Separate parts are written in parallel.** When the plan holds two or more parts that each bring their own modules and tests and touch different files, one sub-agent writes each part — usually two to four. A single part, parts that keep changing the same files, a small change, or a runtime without sub-agents → write it yourself, in order.
+
+1. **First write what the parts share** (interfaces, types, schemas, common test fixtures) and note the split — part → files it owns — under the PRE log's Execution deviations.
+2. **Each brief** names the part and its slice of the plan, the files it owns, the shared interfaces and the checks it has to pass. Terms: work in this working tree (a separate worktree would lack the uncommitted shared code); edit only your own files and report what has to change elsewhere; run tests and formatters on your own files only; no commit, branch switch or stash. The brief ends as in Step 5.
+3. **Join the parts**: read every diff against the plan, make the changes they reported, run the tests that cross the parts. A sub-agent's "done" is a claim until you have checked it.
+
 ## Step 3: Verify
 
 Notify: emit `phase` · `verify` on entry (`## Notifications`).
+
+**Code reviewers start now, not in Step 5**, when that step calls for sub-agents: the code is written, so they read while you verify and write the docs. Code you change in the meantime → tell the reviewer of that part, and re-check the spot yourself in Step 5.
 
 Run the checks declared in the PRE "Validation criteria" — each one, none silently dropped or substituted. Then, by what the diff requires:
 
@@ -185,15 +193,17 @@ Notify: emit `phase` · `review` on entry (`## Notifications`).
 **How to run it — decide by the work, not by the file count**:
 
 - **Risk.** A change touching a data contract, an irreversible operation, concurrency, security or cross-module state earns an independent reviewer even at two files. A fifteen-file mechanical rename does not; a residue grep settles it.
-- **Independence.** A sub-agent starts fresh and is not anchored on how you just implemented the change — that is its value on a risky one. Code and Surface share little context, so they parallelise cleanly.
+- **Independence.** A sub-agent starts fresh and is not anchored on how you just implemented the change — that is its value on a risky one; the agent that wrote a part never reviews it. Code and Surface share little context, so they parallelise cleanly.
 - **Speed.** Sharding Code across several sub-agents pays off only when each shard outweighs the cost of spawning and briefing it.
+- **Timing.** Code reviewers have been running since Step 3; the Surface reviewer starts on entering this step, once the docs exist.
 - Small and low-risk → one inline pass over both dimensions, no sub-agents.
 
-Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify a finding yourself by reading the lines it cites); **two reviewers on the same files and dimension**; **a second review round after fixes** (re-check only the spots you fixed, inline).
+Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify a finding yourself by reading the lines it cites); **two reviewers on the same files and dimension**; **a second review round after fixes** (re-check only the spots that were fixed, inline).
 
-> **Every sub-agent brief ends with**: (a) the `LOG:` path and "read the PRE section first"; (b) "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`"; (c) the `ai_context/` files it needs — it does not read the whole folder. Model and effort per `CLAUDE.md` / `AGENTS.md` §Delegation, never above your own: correctness review inherits yours; Surface consistency can go one tier down; residue scans take the smallest.
+> **Every sub-agent brief ends with**: (a) the `LOG:` path and "read the PRE section first"; (b) "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`"; (c) the `ai_context/` files it needs — it does not read the whole folder. Every sub-agent that writes, reviews or fixes runs at your own model and effort, Surface review included — leave both unset (naming another model also drops your effort level). Only mechanical work, such as a residue scan or fetching a page, takes a small model (`CLAUDE.md` / `AGENTS.md` §Delegation).
 
 **Findings**:
+- **Fix part by part, in parallel**, when two or more parts have findings you have confirmed: as soon as its list is confirmed, continue the Code reviewer of that part (Claude: `SendMessage`; elsewhere a fresh sub-agent with the same brief) with the list and the files it may edit, on the terms of Step 2. You take the docs and whatever crosses parts, then read every diff and run the tests that cross the parts. Only a few findings → fix them yourself.
 - **Small and worth fixing** (typo, missed placeholder, dangling reference) → fix on the spot.
 - **Not worth fixing** → say so in one sentence in total; do not enumerate trivia.
 - **Bigger / cross-scope / needs re-discussion / outside this round's intent** → do not write `docs/todo_list.md` yourself; list a "**suggest registering to todo_list**" block in chat (file + line, summary, suggested segment). The user decides; `/todo-add` or the next `/go` lands it.

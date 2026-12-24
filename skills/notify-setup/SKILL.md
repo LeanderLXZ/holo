@@ -9,7 +9,7 @@ description: Guided setup of holo's opt-in email notifications for this project 
 
 Turns holo's email notifications on or off **for this project on this machine**, sets the recipient and proves the setup with a test mail. It is the only place the setting is changed: `/holo:init` offers it once, nothing else asks.
 
-**This skill configures; it does not notify.** Skills that report job events (`/go` today) call the bundled notifier script themselves at their own event points. They never invoke this skill, and a project without the config stays silently off.
+**This skill configures; it does not notify.** Skills that report job events (`/go`, `/flow`) call the bundled notifier script themselves at their own event points. They never invoke this skill, and a project without the config stays silently off.
 
 What holds throughout:
 
