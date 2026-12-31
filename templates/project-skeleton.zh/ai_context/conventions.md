@@ -177,5 +177,5 @@ _(none yet — delete this marker once content is added)_
 3. `ai_context/` 仅在改动具有持久性时才更新了吗？
 4. grep 过对旧名 / 旧路径 / 旧值的残留引用吗？
    （标识符重命名请使用 §Identifier Renames 的四种扫描。）
-5. 如果代码或 schema 改了，跑了 smoke test 或类型检查吗？
+5. 如果代码或 schema 改了，commit 之前跑了 smoke test 或类型检查吗？
 <!-- holo:section end -->

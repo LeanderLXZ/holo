@@ -192,5 +192,5 @@ _(none yet — delete this marker once content is added)_
 3. `ai_context/` updated only if the change is durable?
 4. Grepped for stale references to old names / paths / values?
    (For identifier renames, use the 4-form scan from §Identifier Renames.)
-5. Smoke test or type check run, if code or schema changed?
+5. Smoke test or type check run before the commit, if code or schema changed?
 <!-- holo:section end -->

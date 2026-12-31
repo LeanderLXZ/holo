@@ -3,8 +3,8 @@
 
 Per todo
   execute  a new session runs `/holo:go <ID>` and commits
-  close    another new session settles what the first one left over
-  test     the project's test command, only when `close` changed code
+  close    another new session settles what the first one left over, runs the
+           project's tests when it changed code, and commits; nothing follows
 
 Commands
   start <plan.json> [--foreground]   check the plan, create the run, start it
@@ -56,8 +56,7 @@ UNITS = Path.home() / ".config/systemd/user"
 GIB = 1024 ** 3
 DISK_STOP, DISK_START = 3 * GIB, 6 * GIB  # a session is cut off below the first, goes on above the second
 IDLE_S = 3 * 3600                         # no output for this long: the session hangs
-TEST_S = 4 * 3600
-MAX_NUDGES, MAX_ERRORS, MAX_REPAIRS = 8, 6, 2
+MAX_NUDGES, MAX_ERRORS = 8, 6
 SECTIONS = ("Leftover issues", "For the user")
 
 GO_ON = ("Look at `git status`, `git log` and this todo's change log to see how far you got, then do the rest. "
@@ -349,11 +348,11 @@ def limit_wait(res):
     return min(left + 90, 8 * 86400) if rejected and left > 0 else 900
 
 
-def drive(t, name, prompt, check, extra=(), follow_up=""):
+def drive(t, name, prompt, check, extra=()):
     """Continue one session until check() passes. Returns (passed, what check() found)."""
     s = t["sessions"].setdefault(name, {"nudges": 0})
-    text, errors = follow_up or prompt, 0
-    if s.get("begun") and not follow_up:
+    text, errors = prompt, 0
+    if s.get("begun"):
         ok, _, found = check({"result": None})
         if ok:                        # the session was through, only the runner was not
             return True, found
@@ -469,24 +468,13 @@ def execute_prompt(t):
 
 def close_prompt(t):
     later = [x["id"] for x in S["todos"] if not x["result"] and x is not t]
-    test = f"After the last fix run `{P['test_command']}`." if P.get("test_command") else ""
+    tests = "" if not P.get("test_command") else (
+        f"**Tests**: when your fixes changed anything but `.md` files, run `{P['test_command']}` once, after the last fix "
+        "and before the commit. Repair what fails, without weakening a test, and run it again until it passes. Take back "
+        "a fix you cannot get to pass; its leftover becomes **user**. A failure your fixes did not cause is one more "
+        "leftover: decide on it as above. The result goes into `## Close-out` too.")
     return fill("close.md", t, LOG=t["logs"][-1], FINAL=str(folder(t) / "execute.final.md"),
-                UPCOMING=", ".join(later) or "none, this is the last one", RUN_TEST=test)
-
-
-def run_tests(t):
-    out = folder(t) / f"test-{t['repairs'] + 1}.txt"
-    with open(out, "w", encoding="utf-8") as f:
-        p = spawn(["bash", "-c", P["test_command"]], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
-        try:
-            code = p.wait(TEST_S)
-        except subprocess.TimeoutExpired:
-            code = "timeout"
-        finally:
-            end(p)
-    lines = [x for x in out.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
-    log(f"{t['id']} test: exit {code}, {lines[-1] if lines else 'no output'}")
-    return code == 0, out
+                UPCOMING=", ".join(later) or "none, this is the last one", TESTS=tests)
 
 
 def settle(t, result, reason, usable):
@@ -507,31 +495,14 @@ def run_todo(t):
         t["logs"] = logs
         if not ok:
             return settle(t, "failed", "the /go session did not get through", False)
-        t.update(stage="close", close_from=head())
+        t["stage"] = "close"
         save()
         check_stop()
-    while True:
-        if t["stage"] == "close":
-            ok, data = drive(t, "close", close_prompt(t), close_check(t), ("--json-schema", CLOSE_SCHEMA), t.get("follow_up", ""))
-            if not ok:
-                return settle(t, "failed", "the close-out session did not get through", False)
-            known = {i["what"] for i in data["items"]}   # a second result after a repair adds to the first
-            data["items"] += [i for i in t.get("close", {}).get("items", []) if i["what"] not in known]
-            t.update(stage="test", close=data)
-            save()
-        changed = git("diff", "--name-only", f"{t['close_from']}..HEAD").splitlines()
-        if not P.get("test_command") or all(p.endswith(".md") for p in changed):
-            break
-        check_stop()
-        ok, out = run_tests(t)
-        if ok:
-            break
-        if t["repairs"] == MAX_REPAIRS:
-            return settle(t, "failed", f"the test run still fails after the close-out's fixes, see {out}", False)
-        t.update(stage="close", repairs=t["repairs"] + 1, follow_up=(
-            f"The full test run `{P['test_command']}` fails after your fixes, output in {out}. Find the cause, fix it without "
-            "weakening a test, add a line to `## Close-out`, commit, and return the structured result again."))
-    settle(t, "archived" if t["close"]["archived"] else "open", t["close"]["reason"], t["close"]["dependents_can_start"])
+    ok, data = drive(t, "close", close_prompt(t), close_check(t), ("--json-schema", CLOSE_SCHEMA))
+    if not ok:
+        return settle(t, "failed", "the close-out session did not get through", False)
+    t["close"] = data
+    settle(t, "archived" if data["archived"] else "open", data["reason"], data["dependents_can_start"])
 
 
 def next_todo():
@@ -544,8 +515,7 @@ def next_todo():
             settle(t, "skipped", "needs " + ", ".join(broken), False)
         else:
             # changes in the tree are the run's own only when a session of this step has begun
-            begun = t["stage"] == "test" or t["stage"] in t["sessions"]
-            wait_until(branch_problem if begun else tree_problem)
+            wait_until(branch_problem if t["stage"] in t["sessions"] else tree_problem)
             if t["stage"] != "waiting" or listed(t["id"]):
                 return t
             settle(t, "skipped", f"no entry in {P['todo_file']} any more", f"[{t['id']}]" in read(P["archive_file"]))
@@ -679,7 +649,7 @@ def start(args):
         "claude": find_claude(), "path": os.environ["PATH"], "tmp": f"/tmp/hf-{uuid.uuid4().hex[:6]}",
         "finished": None, "stopped": None,
         "todos": [{"id": t["id"], "needs": t.get("needs", []), "answers": t.get("answers", ""), "stage": "waiting",
-                   "result": None, "logs": [], "problems": [], "sessions": {}, "repairs": 0} for t in plan["todos"]]}))
+                   "result": None, "logs": [], "problems": [], "sessions": {}} for t in plan["todos"]]}))
     use(run_dir)
     save()
     if args.foreground:
@@ -815,8 +785,8 @@ def resume(args):
     (RUN / "STOP").unlink(missing_ok=True)
     if alive():
         return print("the run is still working and goes on")
-    if not S["background"]:
-        return run(RUN)
+    if not S["background"]:   # in the run's own copy too: a plugin update must not change it
+        os.execv(sys.executable, [sys.executable, "-u", str(RUN / "holo_flow.py"), "run", str(RUN)])
     launch()
 
 

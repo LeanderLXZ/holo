@@ -146,7 +146,9 @@ Change schema, prompt, code, config per the discussion.
 
 Notify: emit `phase` · `verify` on entry (`## Notifications`).
 
-**Code reviewers start now, not in Step 5**, when that step calls for sub-agents: the code is written, so they read while you verify and write the docs. Code you change in the meantime → tell the reviewer of that part, and re-check the spot yourself in Step 5.
+**Code reviewers start now, not in Step 5**, when that step calls for sub-agents: the code is written, so they read while you verify and write the docs. Decide by its "How to run it" who reads what. Code still due in a linked file or on the Step 2 deviations list is changed before they start, not in Step 4.
+
+**Code under review stays as it is** until the last reviewer of its part is back, for you too. What you find in it meanwhile joins the list of that part (Step 5, Findings), a failed check with an easy fix included. The one exception is a fault that keeps the reviewers or the other checks from working at all, such as an import error: fix it at once and tell the reviewers of that part which lines changed.
 
 Run the checks declared in the PRE "Validation criteria" — each one, none silently dropped or substituted. Then, by what the diff requires:
 
@@ -156,7 +158,7 @@ Run the checks declared in the PRE "Validation criteria" — each one, none sile
 
 **An extra check that comes up mid-run** may run unasked if it answers a specific question this run raised (a failure, an anomaly, a result contradicting the plan, a concrete risk you spotted — not a routine "to be safe" re-check), stays targeted (affected cases or a sample, not the whole suite), touches nothing outside the working tree, and such checks stay small next to the change — minutes, not hours. Sub-agents you dispatch included. Log each under "Execution deviations" (what, why, result); a larger one is proposed in the Step 6 wrap-up.
 
-Fix failures immediately, then **re-run only the items that failed** — not the whole list. Every PRE criterion ends this step either checked or marked blocked with its cause; both carry into Step 6's "Validation results". Report pass / fail to the user in `conversation_language` (quoted tool output stays verbatim; `PASS:` / `FAIL:` stay English).
+A failure in code under review waits for the list of its part (Step 5); any other is fixed immediately. After the fix **re-run only the items that failed**, not the whole list. Every PRE criterion ends this step checked, marked blocked with its cause, or waiting for that fix; all carry into Step 6's "Validation results". Report pass / fail to the user in `conversation_language` (quoted tool output stays verbatim; `PASS:` / `FAIL:` stay English).
 
 ## Step 4: Docs & alignment (durable record of what was built)
 
@@ -195,16 +197,17 @@ Notify: emit `phase` · `review` on entry (`## Notifications`).
 - **Risk.** A change touching a data contract, an irreversible operation, concurrency, security or cross-module state earns an independent reviewer even at two files. A fifteen-file mechanical rename does not; a residue grep settles it.
 - **Independence.** A sub-agent starts fresh and is not anchored on how you just implemented the change — that is its value on a risky one; the agent that wrote a part never reviews it. Code and Surface share little context, so they parallelise cleanly.
 - **Speed.** Sharding Code across several sub-agents pays off only when each shard outweighs the cost of spawning and briefing it.
+- **Slowest part.** Everything waits for the last reviewer. So the part that will clearly take longest (a long script, many separate things to check) never goes to one reviewer alone: two or three read it at the same time, each with its own list of questions.
 - **Timing.** Code reviewers have been running since Step 3; the Surface reviewer starts on entering this step, once the docs exist.
 - Small and low-risk → one inline pass over both dimensions, no sub-agents.
 
-Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify a finding yourself by reading the lines it cites); **two reviewers on the same files and dimension**; **a second review round after fixes** (re-check only the spots that were fixed, inline).
+Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify a finding yourself by reading the lines it cites); **two reviewers with the same questions on the same files**; **a second review round after fixes** (re-check only the spots that were fixed, inline).
 
-> **Every sub-agent brief ends with**: (a) the `LOG:` path and "read the PRE section first"; (b) "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`"; (c) the `ai_context/` files it needs — it does not read the whole folder. Every sub-agent that writes, reviews or fixes runs at your own model and effort, Surface review included — leave both unset (naming another model also drops your effort level). Only mechanical work, such as a residue scan or fetching a page, takes a small model (`CLAUDE.md` / `AGENTS.md` §Delegation).
+> **Every sub-agent brief ends with**: (a) the `LOG:` path and "read the PRE section first"; (b) "Reply in `conversation_language`=`<value>`; write any disk artifacts in `content_language`=`<value>`"; (c) the `ai_context/` files it needs — it does not read the whole folder; (d) for a reviewer: "you are read-only until you get a list to fix". Every sub-agent that writes, reviews or fixes runs at your own model and effort, Surface review included — leave both unset (naming another model also drops your effort level). Only mechanical work, such as a residue scan or fetching a page, takes a small model (`CLAUDE.md` / `AGENTS.md` §Delegation).
 
 **Findings**:
-- **Fix part by part, in parallel**, when two or more parts have findings you have confirmed: as soon as its list is confirmed, continue the Code reviewer of that part (Claude: `SendMessage`; elsewhere a fresh sub-agent with the same brief) with the list and the files it may edit, on the terms of Step 2. You take the docs and whatever crosses parts, then read every diff and run the tests that cross the parts. Only a few findings → fix them yourself.
-- **Small and worth fixing** (typo, missed placeholder, dangling reference) → fix on the spot.
+- **One list per part, then one fix.** Once all reviewers of a part are back, confirm what they found, add what you found there yourself, and put findings with the same cause together. One agent fixes the whole list in one pass: continue a Code reviewer of that part (Claude: `SendMessage`; elsewhere a fresh sub-agent with the same brief) with the list and the files it may edit, on the terms of Step 2. Parts do not wait for each other; a cause that two parts share makes one list of both. You take the docs and what belongs to no part, then read every diff and run the tests that cross the parts. Only a few findings → fix them yourself.
+- **Small and worth fixing** (typo, missed placeholder, dangling reference) → fix on the spot; in code still under review it joins the list.
 - **Not worth fixing** → say so in one sentence in total; do not enumerate trivia.
 - **Bigger / cross-scope / needs re-discussion / outside this round's intent** → do not write `docs/todo_list.md` yourself; list a "**suggest registering to todo_list**" block in chat (file + line, summary, suggested segment). The user decides; `/todo-add` or the next `/go` lands it.
 
