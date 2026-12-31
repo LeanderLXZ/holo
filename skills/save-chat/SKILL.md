@@ -34,7 +34,9 @@ Track the steps so the run cannot lose its place:
 
 **<ask tool>**: Claude → `AskUserQuestion` (max 4 questions per call, batch beyond); other runtimes → list questions + options in the response and let the user answer in one pass.
 
-**<script>**: the bundled renderer `${CLAUDE_PLUGIN_ROOT}/skills/save-chat/scripts/transcript_to_html.py` (run with `python3`). When `${CLAUDE_PLUGIN_ROOT}` is unset, use the `skills/save-chat/scripts/` path under the installed plugin root.
+**<script>**: the bundled renderer `${CLAUDE_PLUGIN_ROOT}/skills/save-chat/scripts/transcript_to_html.py` (run with `python3`). When `${CLAUDE_PLUGIN_ROOT}` is unset, use `scripts/transcript_to_html.py` next to this file.
+
+**<ai>**: the runtime you run in — `claude` under Claude Code, `codex` under Codex, its own short name for any other. The script knows where Claude Code and Codex keep their transcripts; for any other value it ends with a locate error (Step 1, Degrade).
 
 ## Step 0: Load skills_config
 
@@ -56,13 +58,13 @@ The output directory is `logs/chats/` — next to the change-log directory under
 **Locate** the transcript by running the `<script>` once with `--list` (prints `index | role | preview` per turn, and the resolved file name on stderr):
 
 ```
-python3 <script> --list
+python3 <script> --ai <ai> --list
 ```
 
-The script resolves the file through `$CLAUDE_CODE_SESSION_ID` (→ `~/.claude/projects/<dir>/<id>.jsonl`), falling back to the newest transcript whose `cwd` matches the current directory. Use the output to (a) confirm the right session was picked and (b) map a `last N` / semantic scope to concrete `--from` / `--to` indices.
+The script resolves the file through the session id in the environment: `$CLAUDE_CODE_SESSION_ID` (→ `~/.claude/projects/<dir>/<id>.jsonl`), for `codex` `$CODEX_THREAD_ID` (→ `~/.codex/sessions/<date>/rollout-<time>-<id>.jsonl`). Without one it falls back to the newest transcript whose `cwd` matches the current directory. Use the output to (a) confirm the right session was picked and (b) map a `last N` / semantic scope to concrete `--from` / `--to` indices.
 
-- **Ask only when the resolution is ambiguous** — `$CLAUDE_CODE_SESSION_ID` was unset and the fallback matched more than the obvious file, or the `--list` preview clearly is not this conversation. Then **<ask tool>**: proceed with the located file, or supply an explicit `--transcript <path>`. When the env var resolved a single matching file, do not ask.
-- **Degrade**: the script exits with a locate error and no `--transcript` can be supplied (non-Claude runtime / no on-disk transcript / history compacted away) → author the HTML by hand from context: read `template.html`, fill `{{SUMMARY}}` + `{{TRANSCRIPT}}` yourself (user / assistant text only, tool calls omitted), write to `logs/chats/<timestamp>_<ai>_<slug>.html`. Note the degrade in the wrap-up.
+- **Ask only when the resolution is ambiguous** — the session id was unset and the fallback matched more than the obvious file, or the `--list` preview clearly is not this conversation. Then **<ask tool>**: proceed with the located file, or supply an explicit `--transcript <path>`. When the env var resolved a single matching file, do not ask.
+- **Degrade**: the script exits with a locate error and no `--transcript` can be supplied (a runtime other than Claude Code and Codex / no on-disk transcript / history compacted away) → author the HTML by hand from context: read `template.html`, fill `{{SUMMARY}}` + `{{TRANSCRIPT}}` yourself (user / assistant text only, tool calls omitted), write to `logs/chats/<timestamp>_<ai>_<slug>.html`. Note the degrade in the wrap-up.
 
 ## Step 2: Author the summary fragment
 
@@ -80,7 +82,7 @@ Use only tags the template styles: `h2` / `h3` / `p` / `ul` / `ol` / `li` / `tab
 
 Compute the filename timestamp per `## Timezone` (Step 0). Pick:
 
-- `--ai` = the runtime family (`claude` under Claude Code; `codex` under Codex; etc.)
+- `--ai` = `<ai>`, as in Step 1
 - `--slug` = a short kebab-case English topic distilled from the conversation
 - `--title` / `--kicker` = a human title for the header (`content_language`)
 

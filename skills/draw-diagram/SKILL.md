@@ -13,7 +13,9 @@ Draw polished, minimalist diagrams — flowcharts, pipeline / process, agentic-l
 
 The skill writes an HTML source (CSS in `<head>` + inline `<svg>` in `<body>` — easy to edit), then extracts a standalone `.svg` from it; the `.html` stays as the editable source. A PNG is rendered only when the output format includes one or the optional visual review needs a raster to look at.
 
-Relative paths (`examples/…`, `palette/…`, `reference/…`, `scripts/…`) are inside this skill's own directory, `${CLAUDE_PLUGIN_ROOT}/skills/draw-diagram/`.
+**<skill>** = this skill's own directory: `${CLAUDE_PLUGIN_ROOT}/skills/draw-diagram`; when the variable is unset, the directory this file is in. Relative paths (`examples/…`, `palette/…`, `reference/…`, `scripts/…`) are inside it.
+
+**<ask tool>**: Claude → `AskUserQuestion`; other runtimes → write the question with its options and end the turn.
 
 ## Workflow
 
@@ -29,7 +31,7 @@ Three settings take a default and are not asked. A value the user's request name
 | Canvas (viewBox) width | `auto` — the smallest viewBox that holds the content at 50px padding, at most 1500 | `1500` (the full canvas, e.g. to match an existing 1500-wide set) · a custom viewBox width |
 | Corner radius `<radius>` | `25` — background corners rounded, `rx` / `ry` in viewBox user units | a custom integer · `0` (square corners) |
 
-The theme is asked (`AskUserQuestion`, one single-select question, default `dark`). Skip the question only when the request already names a theme:
+The theme is asked (**<ask tool>**, one single-select question, default `dark`). Skip the question only when the request already names a theme:
 
 > **Language (L3 · USER)**: the theme question below + its option labels + any Step 2 clarifying question are user-facing, so phrase them in `conversation_language` per `ai_context/skills_config.md §Language`. The canonical option *values* / theme + format keywords (`svg` / `png` / `html` / `dark` / `light` / `mono-print` / `auto`) and role names stay English regardless.
 
@@ -63,7 +65,7 @@ Then write `./tmp_diagram/flowchart-v1-<slug>.html` with inline SVG. Start from 
 Extract the standalone SVG. The script moves the `<style>` block into the SVG (CDATA-wrapped), adds a `var(--bg)` background rect that tracks the viewBox (rounded to `<radius>`; `0` or no flag = square) and injects `text { font-family: var(--font); }` — without that rule SVG text falls back to the browser's serif default, so never assemble the SVG by hand:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/skills/draw-diagram/scripts/extract_svg.py" \
+python3 "<skill>/scripts/extract_svg.py" \
   ./tmp_diagram/flowchart-v1-<slug>.html \
   ./tmp_diagram/flowchart-v1-<slug>.svg --radius <radius>
 ```
@@ -71,7 +73,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/skills/draw-diagram/scripts/extract_svg.py" \
 Lint the extracted SVG (deterministic, computed from the source coordinates):
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/skills/draw-diagram/scripts/lint_svg.py" \
+python3 "<skill>/scripts/lint_svg.py" \
   ./tmp_diagram/flowchart-v1-<slug>.svg
 ```
 
@@ -88,7 +90,7 @@ Nothing is rendered in this step.
 
 ### Step 5 — Ask: heavyweight review + fix?
 
-One `AskUserQuestion` — the second and last standard ask. Geometry is already lint-clean; this gates only the expensive pass (PNG render + one review subagent + visual-claim verification + patch). Two options, the lightweight one the default:
+One **<ask tool>** question — the second and last standard ask. Geometry is already lint-clean; this gates only the expensive pass (PNG render + one review subagent + visual-claim verification + patch). Two options, the lightweight one the default:
 
 > **Language (L3 · USER)**: this ask is the first user-facing output after Step 3 wrote `content_language` text to disk. Re-echo verbatim `conversation_language=<value>` · `content_language=<value>` per `ai_context/skills_config.md §Language`, then ask in `conversation_language`.
 
@@ -124,7 +126,7 @@ If the user wants the diagram permanently in the project (e.g. `assets/diagrams/
 Report: the kept paths; the settings used — format, canvas width, radius (say which were defaults) and the theme; node / edge counts; the lint result (`clean` / HIGHs fixed); whether the Step 5 review ran and what changed from v1; any assumption recorded in Step 2; the recommended markdown embed line per diagram, e.g. `<img src="flowchart-foo.svg" width="825">`; and the re-extract command, so the deliverable can be regenerated after the HTML source is edited:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/skills/draw-diagram/scripts/extract_svg.py" \
+python3 "<skill>/scripts/extract_svg.py" \
   tmp_diagram/flowchart-<slug>.html tmp_diagram/flowchart-<slug>.svg --radius <radius>
 ```
 

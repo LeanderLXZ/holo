@@ -11,12 +11,14 @@ description: Prune stale + compress bloated ai_context entries; migrate old sing
 
 Maintenance counterpart to `/update-docs`: that skill adds narrative to `ai_context/` + `docs/`; this one trims and relocates existing `ai_context/` content to fit the compactness contract. Three phases, each opt-in or conditional: **prune** stale entries (Steps 2–4), **migrate** fat-format `ai_context/decisions.md` entries to the two-tier index + archive pair (Step 4.5), **compress** bloated-but-accurate entries by moving rationale into linked docs (Steps 5–7); then verify and offer rollback (Step 8). The main agent is the **coordinator** — asks, plan freeze, snapshots, `docs/` writes, gates, verification aggregation; per-file work on `ai_context/` files goes to parallel sub-agents above a size threshold.
 
+**<scripts>** = the directory of the two scripts used here: `scripts/` next to this file when it is there (the `.agents/skills/` mirror carries a copy), otherwise `../../scripts` from this file (the plugin's own). Put the real path in.
+
 ## Invariants
 
 Damage to `ai_context/` goes unnoticed — every later session starts from it. These hold in every step:
 
-1. **Snapshot before writing.** Each writing phase freezes its plan first; then the coordinator calls `take_snapshot(target_root, slug=…, file_paths=[every file in the frozen plan])` once, before the first `Edit` — slugs `compress-ai-context-prune` (Step 4a), `compress-ai-context-migrate` (Step 4.5b), `compress-ai-context-compress` (Step 7a). Not at skill start, not per Edit, never by a sub-agent. **Rollback = copy files back from that phase's snapshot dir.**
-2. **Gap content only.** Parse every `ai_context/` file with `${CLAUDE_PLUGIN_ROOT}/scripts/sentinel_parse.py`; scan for candidates and edit only in the content between sentinel blocks (the blocks belong to `/holo:update`). Re-parse every edited file afterwards (Step 8a).
+1. **Snapshot before writing.** Each writing phase freezes its plan first; then the coordinator calls `take_snapshot(target_root, slug=…, file_paths=[every file in the frozen plan])` (in `<scripts>/holo_update_check.py`) once, before the first `Edit` — slugs `compress-ai-context-prune` (Step 4a), `compress-ai-context-migrate` (Step 4.5b), `compress-ai-context-compress` (Step 7a). Not at skill start, not per Edit, never by a sub-agent. **Rollback = copy files back from that phase's snapshot dir.**
+2. **Gap content only.** Parse every `ai_context/` file with `<scripts>/sentinel_parse.py`; scan for candidates and edit only in the content between sentinel blocks (the blocks belong to `/holo:update`). Re-parse every edited file afterwards (Step 8a).
 3. **Migration moves text verbatim** — no translation, no re-authoring, numbers unchanged. The index entry becomes statement + `→ docs/decisions.md #N` in ≤ 200 characters; an entry already in the archive is never appended again. After migration the index and archive `#N` sets are equal (Step 4.5d gate).
 4. **Nothing is dropped silently.** Every over-threshold entry is either compressed or listed as deferred with a reason the user sees; thresholds are never raised to shrink the list.
 5. **Shared files have one writer.** A sub-agent edits only its assigned `ai_context/` file; everything under `docs/` is written by the coordinator, serially.
@@ -69,7 +71,7 @@ Thresholds used by the scans: **entry > 5 lines** follows the contract's "≤ 5 
 **Migration probe (deterministic, before the ask)**: run
 
 ```
-python3 -c "import sys, json; sys.path.insert(0, '${CLAUDE_PLUGIN_ROOT}/scripts'); \
+python3 -c "import sys, json; sys.path.insert(0, '<scripts>'); \
 from holo_update_check import decisions_fat_format_check; \
 print(json.dumps(decisions_fat_format_check('.')))"
 ```
@@ -94,7 +96,7 @@ Default = Q1 option 1 (no) + Q2 option 1 (yes). Prune is opt-in because stale de
 
 For each of the 5 ai_context files (`decisions.md` / `conventions.md` / `requirements.md` / `architecture.md` / `handoff.md`):
 
-1. **Parse via `${CLAUDE_PLUGIN_ROOT}/scripts/sentinel_parse.py`** (`parse(path) -> ParsedFile`). Consider only gap content (`ParsedFile.preamble_user_gaps` + each `Section.user_gaps`); skip `preamble_plugin_blocks` + each `Section.plugin_blocks`.
+1. **Parse via `<scripts>/sentinel_parse.py`** (`parse(path) -> ParsedFile`). Consider only gap content (`ParsedFile.preamble_user_gaps` + each `Section.user_gaps`); skip `preamble_plugin_blocks` + each `Section.plugin_blocks`.
 
 2. **File-type starter heuristics** — they raise candidates for inspection and are not sufficient evidence on their own:
    - `decisions.md` — pointer-target file/function in the `→` line does not exist; entry self-marks `superseded by #N`; entry references a removed/renamed module that `grep` cannot find.
@@ -164,7 +166,7 @@ e. **Report** (the migration summary; Step 8d carries it into the wrap-up) in `c
 
 **Landing-target routing**: when a bloated entry lives in `ai_context/decisions.md` (two-tier index form), its compression moves the surplus into the paired `docs/decisions.md` entry (same `#N`; lockstep pair) instead of a `docs/architecture/<topic>.md` landing.
 
-a. **Coordinator pre-scan**: parse each of the 5 ai_context files via `${CLAUDE_PLUGIN_ROOT}/scripts/sentinel_parse.py` (gap content only, same as Step 2). Produce a stable list `bloated_ids = [(file_path, entry_id), ...]` using the thresholds exactly as stated (entry > 5 lines OR file body > 150 lines). Do not raise them "to limit scope": the coordinator both counts and acts on this list, so a relaxed threshold satisfies the 5d coverage invariant on a smaller set and defeats it. Set `<total_bloated> = len(bloated_ids)`. Entry-id is the stable identifier the file's format provides (`decisions.md` #N / `conventions.md §<section>` / `requirements.md` #N / `architecture.md §<section>` / `handoff.md §<section>.<row-label-or-bullet-keyword>`).
+a. **Coordinator pre-scan**: parse each of the 5 ai_context files via `<scripts>/sentinel_parse.py` (gap content only, same as Step 2). Produce a stable list `bloated_ids = [(file_path, entry_id), ...]` using the thresholds exactly as stated (entry > 5 lines OR file body > 150 lines). Do not raise them "to limit scope": the coordinator both counts and acts on this list, so a relaxed threshold satisfies the 5d coverage invariant on a smaller set and defeats it. Set `<total_bloated> = len(bloated_ids)`. Entry-id is the stable identifier the file's format provides (`decisions.md` #N / `conventions.md §<section>` / `requirements.md` #N / `architecture.md §<section>` / `handoff.md §<section>.<row-label-or-bullet-keyword>`).
 
 b. **Dispatch gate** (hard):
    - `<total_bloated> ≥ 8` → **must scatter**: dispatch up to 5 sub-agents in parallel, one per file that has ≥ 1 bloated entry. Each brief carries: (i) its file path; (ii) the gap content; (iii) the compactness contract's four bullets, copied verbatim, which the agent reads before classifying; (iv) the classification rubric of 5c; (v) the tail from §Sub-agent briefs. It may read `docs/` to find landing targets; it edits nothing in this step.
@@ -262,10 +264,10 @@ e. **Report** in `conversation_language`: entries compressed and across how many
 
 Cheap and deterministic; a failure here means the apply phase broke something structural and the user should likely roll back.
 
-1. **Sentinel integrity**: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sentinel_parse.py" --self-test`. Failure → flag `axis: sentinel — script self-test FAILED`.
-2. **Sentinel parse on touched files**: for each ai_context file touched by this run, re-parse via `${CLAUDE_PLUGIN_ROOT}/scripts/sentinel_parse.py`'s `parse(path)`; failure → flag `axis: sentinel — <path> parse FAILED`. Edits are confined to gap content, so a failure here means something went wrong.
-3. **Drift sanity**: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/holo_update_check.py" --plugin-root "${CLAUDE_PLUGIN_ROOT}" --target . --json` produces a JSON dict where every finding-category list is empty (`agents_sync.stale/missing/orphan/asset_orphan = []`, `missing_template = []`, `missing_section = []`, `missing_field = []`, `gitignore_missing_lines = []`, `claude_agents_lang_drift = []`, `missing_l1_directive = []`, `l1_directive_drift = []`, `lang_mirror_drift = []`, `legacy_skip_marker = []`, `decisions_fat_format = []`, `sentinel_layout_drift = []`). Any non-empty list → flag `axis: drift — <category>: <N> findings` with the JSON snippet. Exception: `decisions_fat_format` non-empty when Step 4.5 did not run to completion this round (user declined at Step 1 Q2, or the Step 4.5a precondition stopped it) is expected and does not count as a verify failure — note it in the Step 8d wrap-up (one line: `decisions_fat_format: <N> entries remain unmigrated (migration declined/skipped)`); when Step 4.5 did complete, also carry its Step 4.5e migration summary into the wrap-up. This is the script's check mode; this skill never passes `--fix`.
-4. **Import sanity**: `python3 -c "import sys; sys.path.insert(0, '${CLAUDE_PLUGIN_ROOT}/scripts'); import holo_update_check; import sentinel_parse"` exits 0. Failure → flag `axis: import — <error>`.
+1. **Sentinel integrity**: `python3 "<scripts>/sentinel_parse.py" --self-test`. Failure → flag `axis: sentinel — script self-test FAILED`.
+2. **Sentinel parse on touched files**: for each ai_context file touched by this run, re-parse via `<scripts>/sentinel_parse.py`'s `parse(path)`; failure → flag `axis: sentinel — <path> parse FAILED`. Edits are confined to gap content, so a failure here means something went wrong.
+3. **Drift sanity** (needs the whole plugin: with the mirror's copy skip it and print `Drift sanity skipped (reason: no plugin root; /holo:update checks it)`): `python3 "<scripts>/holo_update_check.py" --target . --json` produces a JSON dict where every finding-category list is empty (`agents_sync.stale/missing/orphan/asset_orphan = []`, `missing_template = []`, `missing_section = []`, `missing_field = []`, `gitignore_missing_lines = []`, `claude_agents_lang_drift = []`, `missing_l1_directive = []`, `l1_directive_drift = []`, `lang_mirror_drift = []`, `legacy_skip_marker = []`, `decisions_fat_format = []`, `sentinel_layout_drift = []`). Any non-empty list → flag `axis: drift — <category>: <N> findings` with the JSON snippet. Exception: `decisions_fat_format` non-empty when Step 4.5 did not run to completion this round (user declined at Step 1 Q2, or the Step 4.5a precondition stopped it) is expected and does not count as a verify failure — note it in the Step 8d wrap-up (one line: `decisions_fat_format: <N> entries remain unmigrated (migration declined/skipped)`); when Step 4.5 did complete, also carry its Step 4.5e migration summary into the wrap-up. This is the script's check mode; this skill never passes `--fix`.
+4. **Import sanity**: `python3 -c "import sys; sys.path.insert(0, '<scripts>'); import holo_update_check; import sentinel_parse"` exits 0. Failure → flag `axis: import — <error>`.
 5. **External-reference sanity**: for each pruned `decisions.md` entry, grep the repo (excluding `logs/` + `docs/todo_list_archived.md`) for `decisions.md #N` references where `N` is the deleted entry's number; flag any that now point at a non-existent entry. (Compress preserves numbers, so this is empty for compress-only runs; refs left by the prune option "leave dangling refs" are expected flags and do not count as a verify failure.)
 
 Any failure in checks 1–4 → print the failure summary and go directly to the **rollback ask** in 8c without dispatching the 8b sub-agents (their work is moot when the apply phase is structurally broken).

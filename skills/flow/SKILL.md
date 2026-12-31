@@ -12,9 +12,9 @@ The user answers everything once. After that a runner works through the todos al
 `$ARGUMENTS`: todo IDs, or words for which ones. `status`, `stop`, `stop now` and `resume` go straight to **Step 5**.
 
 - **One confirmation covers the whole run**, its local commits included (Step 3). Nothing is asked after it. The runner never pushes.
-- **Claude Code only**: the runner starts `claude -p` sessions. On another runtime say so and stop.
+- **Claude Code and Codex**: the sessions run with the tool `/flow` is called from, or with the other one when the user wants that. On any other runtime say so and stop. Codex reads the skills from `.agents/skills/`; without that mirror the start is refused, and `/holo:update` in Claude Code creates it.
 
-**<flow>** = `python3 ${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/holo_flow.py`; when the variable is unset, `scripts/holo_flow.py` next to this file. It prints English: pass it on in `conversation_language`.
+**<flow>** = `python3 ${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/holo_flow.py`; when the variable is unset, `scripts/holo_flow.py` next to this file. It prints English: pass it on in `conversation_language`. It writes outside the repository and talks to systemd: in a sandboxed Codex session run it, and `systemctl` too, with approval outside the sandbox. In Codex skills are called with `$`: tell the user `$flow status`, `$flow stop`, `$flow resume`.
 
 **<ask tool>** = `AskUserQuestion` (at most 4 questions per call). Not available → write the questions with their options and end the turn.
 
@@ -26,8 +26,8 @@ One **<ask tool>** call, recommendation first:
 
 1. **Which todos** (only when `$ARGUMENTS` leaves it open): recommend a set by ID, the ready entries that a session can finish without a person; other sensible sets as options.
 2. **Where**: in place on `<branch>`, or in a worktree on a new branch (`git worktree add -b flow-<date> ../<repo>-flow`), which leaves this directory free for the user. Uncommitted changes in the tree → the options are to commit them first or to take the worktree; a run starts from a clean tree only.
-3. **How**: in the background (goes on after this session is closed; needs `systemctl --user show-environment` to work), or in the foreground (ends with this session).
-4. **Model and effort** of all sessions: this session's (`echo $CLAUDE_EFFORT` names the effort), or a cheaper pair.
+3. **How**: in the background (goes on after this session is closed; needs `systemctl --user show-environment` to work), or in the foreground (ends with this session). From Codex recommend the background: its commands are killed at the end of a turn, so a foreground run works only while you stay in the turn and wait for it.
+4. **Tool, model and effort** of all sessions: this session's, or a cheaper pair. Where they stand: Claude Code: the effort in `$CLAUDE_EFFORT`. Codex: `model` and `effort` in the last `turn_context` line of this session's record, `${CODEX_HOME:-~/.codex}/sessions/*/*/*/rollout-*$CODEX_THREAD_ID*.jsonl`; `codex debug models` lists what else there is, also for a Claude session whose user wants Codex.
 
 ## Step 2: Work out the plan
 
@@ -40,7 +40,7 @@ Read the chosen entries in full and the code they touch, as far as these points 
 
 ## Step 3: Show the list and confirm once
 
-Show a table in running order: todo · what it does, in one plain sentence · needs · why at this place. Below it, one line each: where and how, model and effort, test command, red lines, and that the run stops at 90 % of the weekly usage.
+Show a table in running order: todo · what it does, in one plain sentence · needs · why at this place. Below it, one line each: where and how, tool, model and effort, test command, red lines, and that the run stops at 90 % of the weekly usage. For Codex one more: its sessions run with full access, no sandbox and no approvals, so nothing but the limits in the prompt holds them back; a Claude session has risky actions denied.
 
 Then the **<ask tool>**: the open questions, and last **Start the run?** (start / change something / cancel). More than one call can hold → the next call follows directly. This is the last time anything is asked.
 
@@ -49,7 +49,7 @@ Then the **<ask tool>**: the open questions, and last **Start the run?** (start 
 Create the worktree or commit the changes if that was chosen. Write the plan to a temporary file outside the repository, the user's answers with the todo they belong to:
 
 ```json
-{"repo": "<work directory>", "branch": "<branch>", "model": "<model id>", "effort": "<effort>",
+{"repo": "<work directory>", "branch": "<branch>", "tool": "<claude or codex>", "model": "<model id>", "effort": "<effort>",
  "test_command": "<command or empty>", "red_lines": ["<sentence>"],
  "log_dir": "logs/change_logs", "todo_file": "docs/todo_list.md", "archive_file": "docs/todo_list_archived.md",
  "todos": [{"id": "T-A", "needs": [], "answers": "<what the user decided>"},

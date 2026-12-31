@@ -125,6 +125,9 @@ The read-only rule at the top governs this step — a problem is the moment it m
 
 - Run a report immediately on the first round
 - Then one round every N minutes; stay quiet between rounds, do not flood the chat
+- How to wait between two rounds:
+  - The runtime can start your next turn by itself (Claude Code: a `sleep` as a background command, whose end calls you back) → start the wait, end the turn, report when called back
+  - It cannot (Codex) → stay in the turn: wait with `sleep` in the shell, in several pieces when one call may not take that long, and send each report as a message in between. Say in the first round that the monitoring ends with this turn
 - User interrupt (question / instruction) → respond immediately, resume the cadence afterward
-- User says "stop" / "end monitoring" / `/stop` intent → halt and print a final summary (total runtime, final state, list of anomalies observed during this monitoring session)
+- User says "stop" / "end monitoring" / `/stop` intent → halt, end a wait that is still running, and print a final summary (total runtime, final state, list of anomalies observed during this monitoring session)
 - All processes finished → proactively print "all processes finished" + final summary, halt the loop

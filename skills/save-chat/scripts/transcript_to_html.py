@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a Claude Code session transcript (JSONL) to a self-contained HTML chat log.
+"""Render a Claude Code or Codex session transcript (JSONL) to a self-contained HTML chat log.
 
 Owned by the /save-chat skill. The skill body is the source of truth for *when* and
 *why* this runs; this script is the deterministic *how* (locate -> filter -> md->HTML
@@ -8,9 +8,11 @@ change via an explicit script edit, and the AI re-emits only the summary fragmen
 the transcript -- so cost stays flat regardless of conversation length.
 
 Pipeline:
-  1. Locate the session transcript .jsonl (see resolve_transcript).
+  1. Locate the session transcript .jsonl (see resolve_transcript); --ai codex looks among
+     Codex's records, --ai claude (default) among Claude Code's.
   2. Keep only genuine user/assistant TEXT turns; drop thinking, tool_use, tool_result,
-     isMeta (skill-body / context injections), and isSidechain (sub-agent) records.
+     isMeta (skill-body / context injections), and isSidechain (sub-agent) records. The
+     file itself shows which of the two formats it has.
   3. Render each turn's markdown to HTML with a dependency-free mini converter.
   4. Splice an AI-authored summary fragment (--summary-file) above the transcript into
      a static template (template.html), write to <out-dir>/<timestamp>_<ai>_<slug>.html.
@@ -20,7 +22,7 @@ via --timestamp; if omitted, local time is used as a fallback.
 
 Usage examples:
   # list turns (index | role | preview) so a subset can be chosen, then exit
-  transcript_to_html.py --list
+  transcript_to_html.py --ai claude --list
 
   # render the whole current session
   transcript_to_html.py --title "..." --slug topic-slug --ai claude \
@@ -42,6 +44,7 @@ import sys
 from pathlib import Path
 
 PROJECTS_ROOT = Path.home() / ".claude" / "projects"
+CODEX_ROOT = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 PLACEHOLDER = "\x00{}\x00"
 
 
@@ -65,8 +68,42 @@ def first_record_cwd(jsonl_path: Path) -> str | None:
     return None
 
 
+def codex_meta(jsonl_path: Path) -> dict | None:
+    """Return the `session_meta` of a Codex record (its first line), None for any other file."""
+    try:
+        with open(jsonl_path, encoding="utf-8") as fh:
+            rec = json.loads(fh.readline())
+    except (OSError, ValueError):
+        return None
+    if isinstance(rec, dict) and rec.get("type") == "session_meta":
+        return rec.get("payload") or {}
+    return None
+
+
+def codex_files(session_id: str = "") -> list[Path]:
+    """The files of a Codex session (without an id: of all), oldest first: the name begins with the time.
+    Usually one; after the user went back to an earlier message Codex goes on in `..._<segment>.jsonl`."""
+    files = CODEX_ROOT.glob("sessions/*/*/*/rollout-*.jsonl")
+    return sorted((p for p in files if session_id in p.name), key=lambda p: p.name)
+
+
+def resolve_codex(session_id: str | None) -> Path:
+    """The newest file of a Codex session: by id, else of the last one a person started in this directory."""
+    if session_id:
+        files = codex_files(session_id)
+        if files:
+            return files[-1]
+        sys.exit(f"[save-chat] no Codex record for session id {session_id} under {CODEX_ROOT}")
+    cwd = str(Path.cwd())
+    for p in sorted(codex_files(), key=lambda p: p.stat().st_mtime, reverse=True):
+        meta = codex_meta(p) or {}
+        if meta.get("cwd") == cwd and not isinstance(meta.get("source"), dict):  # a dict: a sub-agent
+            return p
+    sys.exit("[save-chat] could not locate a Codex record; pass --transcript or set $CODEX_THREAD_ID")
+
+
 def resolve_transcript(explicit: str | None, session_id: str | None) -> Path:
-    """Resolve the transcript .jsonl path.
+    """Resolve the transcript .jsonl path of a Claude Code session, or any explicit one.
 
     Priority: --transcript -> session id (glob across project dirs; the id is globally
     unique so mangled-cwd derivation is unnecessary) -> newest .jsonl whose first
@@ -141,8 +178,52 @@ def extract_text(content) -> str:
     return ""
 
 
+# what Codex wraps around the words of the user: editor state or files in front of them, tags around an answer
+_CODEX_FRONT = re.compile(
+    r"\A\s*# (?:Context from my IDE setup|Files \w+ by the user):.*?^## My request(?: for Codex)?:[ \t]*(?:\n|\Z)",
+    re.DOTALL | re.MULTILINE)
+_CODEX_REPLY = re.compile(r"<(send_user_message_question_reply)>(.*?)</\1>", re.DOTALL)
+
+
+def _codex_reply(m: re.Match) -> str:
+    """The user's answers to questions of Codex, which come as JSON."""
+    try:
+        return "\n\n".join(f"> {' '.join(a['question'].split())}\n\n{a['answer']}" for a in json.loads(m.group(2)))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return m.group(2)
+
+
+def codex_turns(path: Path) -> list[dict]:
+    """Ordered [{role, text, ordinal}] of a Codex record: what the user wrote and what Codex answered."""
+    turns: list[dict] = []
+    base = (codex_meta(path) or {}).get("history_base")
+    if base:  # goes on from an earlier file; what stands there from this ordinal on was taken back
+        before = [p for p in codex_files(base["thread_id"]) if p.name < path.name]
+        turns = [t for t in codex_turns(before[-1]) if t["ordinal"] < base["end_ordinal_exclusive"]] if before else []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            if '"item_completed"' not in line:
+                continue
+            try:
+                rec = json.loads(line)
+                item = rec["payload"]["item"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            role = {"UserMessage": "user", "AgentMessage": "assistant", "Plan": "assistant"}.get(item.get("type"))
+            if not role:
+                continue
+            text = item.get("text") or "\n\n".join(b["text"] for b in item.get("content") or [] if b.get("text"))
+            if role == "user":
+                text = _CODEX_REPLY.sub(_codex_reply, _CODEX_FRONT.sub("", text))
+            if text.strip():
+                turns.append({"role": role, "text": text.strip(), "ordinal": rec.get("ordinal") or 0})
+    return turns
+
+
 def parse_turns(path: Path) -> list[dict]:
     """Return ordered [{role, text}] genuine conversation turns."""
+    if codex_meta(path) is not None:
+        return codex_turns(path)
     turns: list[dict] = []
     with open(path, encoding="utf-8") as fh:
         for line in fh:
@@ -357,21 +438,26 @@ def render_transcript(turns: list[dict], ai_label: str) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Render a session transcript to chat-log HTML.")
     ap.add_argument("--transcript", help="explicit .jsonl path (overrides session id)")
-    ap.add_argument("--session-id", default=os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    ap.add_argument("--session-id", help="default: $CLAUDE_CODE_SESSION_ID, with --ai codex $CODEX_THREAD_ID")
     ap.add_argument("--from", dest="frm", type=int, default=1, help="first turn index (1-based)")
     ap.add_argument("--to", type=int, default=0, help="last turn index (0 = through end)")
     ap.add_argument("--list", action="store_true", help="list turns then exit")
     ap.add_argument("--title", default="Chat log")
     ap.add_argument("--kicker", default="Conversation log")
     ap.add_argument("--slug", default="chat")
-    ap.add_argument("--ai", default="claude", help="runtime family: claude / codex / ...")
+    ap.add_argument("--ai", default="claude", help="runtime family: claude / codex / ...; decides where to look")
     ap.add_argument("--summary-file", help="path to an HTML fragment for the summary block")
     ap.add_argument("--timestamp", help="YYYY-MM-DD_HHMMSS (caller supplies per §Timezone)")
     ap.add_argument("--out-dir", default="logs/chats", help="output directory (auto-created)")
     ap.add_argument("--template", help="template path (default: sibling template.html)")
     args = ap.parse_args()
 
-    path = resolve_transcript(args.transcript, args.session_id)
+    if args.ai.lower() == "codex" and not args.transcript:
+        path = resolve_codex(args.session_id or os.environ.get("CODEX_THREAD_ID"))
+    elif args.ai.lower() == "claude" or args.transcript or args.session_id:
+        path = resolve_transcript(args.transcript, args.session_id or os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    else:
+        sys.exit(f"[save-chat] could not locate a transcript: unknown where {args.ai} keeps it; pass --transcript")
     turns = parse_turns(path)
     if not turns:
         sys.exit(f"[save-chat] no conversation turns parsed from {path}")
@@ -409,11 +495,12 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{ts}_{safe_ai}_{safe_slug}.html"
 
+    session = (codex_meta(path) or {}).get("id") or path.stem[:8]
     meta_tags = (
         f'<span class="tag"><b>AI</b> {html.escape(ai_label)}</span>'
         f'<span class="tag"><b>Turns</b> {len(selected)}</span>'
         f'<span class="tag"><b>When</b> {html.escape(ts)}</span>'
-        f'<span class="tag"><b>Session</b> {html.escape(path.stem[:8])}</span>'
+        f'<span class="tag"><b>Session</b> {html.escape(session)}</span>'
     )
     summary_block = (
         f'<section class="summary">{summary_html}</section>' if summary_html else ""

@@ -221,6 +221,22 @@ def expected_mirror_content(source_path: str, name: str, source_type: str) -> st
 # Detection functions
 # ---------------------------------------------------------------------------
 
+# Plugin scripts a skill calls although they live outside its directory. The
+# mirror gets a copy under `.agents/skills/<name>/scripts/`: a runtime that
+# reads only the mirror has no plugin root to find them in.
+SHARED_SCRIPTS = {
+    "compress-ai-context": ("holo_update_check.py", "sentinel_parse.py"),
+}
+
+
+def _walk_files(top: str):
+    """Yield every file under `top`; Python's bytecode caches are no assets."""
+    for root, dirs, files in os.walk(top):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for fn in sorted(files):
+            yield os.path.join(root, fn)
+
+
 def agents_sync_check(
     plugin_root: str, target_root: str, other_agents: str = "yes"
 ) -> dict:
@@ -237,7 +253,9 @@ def agents_sync_check(
     sync, not SKILL.md-only: every non-SKILL.md file under `skills/<name>/`
     (scripts / palette / examples) is mirrored byte-for-byte, since
     SKILL.md references them by relative path and non-Claude runtimes
-    would otherwise get a broken skill.
+    would otherwise get a broken skill. The plugin scripts named in
+    `SHARED_SCRIPTS` are mirrored into the skill that calls them, as
+    assets like any other.
 
     SKILL.md items go through `expected_mirror_content()` (byte copy);
     asset items (`source_type="asset"`) are byte-compared and copied
@@ -307,14 +325,16 @@ def agents_sync_check(
         check_source(sk, name, "skill")
         skill_dir = os.path.dirname(sk)
         rels: set = set()
-        for root, _dirs, files in os.walk(skill_dir):
-            for fn in sorted(files):
-                fpath = os.path.join(root, fn)
-                rel = os.path.relpath(fpath, skill_dir)
-                if rel == "SKILL.md":
-                    continue
-                rels.add(rel)
-                check_asset(fpath, name, rel)
+        for fpath in _walk_files(skill_dir):
+            rel = os.path.relpath(fpath, skill_dir)
+            if rel == "SKILL.md":
+                continue
+            rels.add(rel)
+            check_asset(fpath, name, rel)
+        for fn in SHARED_SCRIPTS.get(name, ()):
+            rel = os.path.join("scripts", fn)
+            rels.add(rel)
+            check_asset(os.path.join(plugin_root, "scripts", fn), name, rel)
         skill_asset_rels[name] = rels
 
     for d in sorted(glob.glob(f"{agents_dir}/*/SKILL.md")):
@@ -329,14 +349,12 @@ def agents_sync_check(
         mirror_skill_dir = os.path.join(agents_dir, name)
         if not os.path.isdir(mirror_skill_dir):
             continue
-        for root, _dirs, files in os.walk(mirror_skill_dir):
-            for fn in sorted(files):
-                fpath = os.path.join(root, fn)
-                rel = os.path.relpath(fpath, mirror_skill_dir)
-                if rel == "SKILL.md":
-                    continue
-                if rel not in rels:
-                    asset_orphan.append({"name": name, "target_path": fpath})
+        for fpath in _walk_files(mirror_skill_dir):
+            rel = os.path.relpath(fpath, mirror_skill_dir)
+            if rel == "SKILL.md":
+                continue
+            if rel not in rels:
+                asset_orphan.append({"name": name, "target_path": fpath})
 
     return {
         "skipped": False, "stale": stale, "missing": missing,

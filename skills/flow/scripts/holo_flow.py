@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""holo /flow runner: works through a list of todos, each in fresh Claude Code sessions.
+"""holo /flow runner: works through a list of todos, each in fresh Claude Code or Codex sessions.
 
 Per todo
-  execute  a new session runs `/holo:go <ID>` and commits
+  execute  a new session runs the skill `go` on the todo and commits
   close    another new session settles what the first one left over, runs the
            project's tests when it changed code, and commits; nothing follows
 
@@ -15,6 +15,7 @@ Commands
 
 plan.json, written by the /flow skill
   repo, branch    the work directory and the branch checked out there
+  tool            what the sessions run with: "claude" (default) or "codex"
   model, effort   for every session
   test_command    the project's full test run, "" when there is none
   log_dir, todo_file, archive_file
@@ -29,9 +30,10 @@ crashed or rebooted run goes on from it), `REPORT.md` (always up to date),
 `runner.log`, per todo the prompts and session streams, and a copy of this
 script and its prompts, so a plugin update does not change a running run.
 
-The sessions run in the permission mode `auto`; what would need a prompt is
-denied. Python standard library only. A background run needs Linux with a
-systemd user manager.
+Claude sessions run in the permission mode `auto`; what would need a prompt is
+denied. Codex sessions run with full access, without sandbox and approvals: only
+the limits in the prompt hold them. Python standard library only. A background
+run needs Linux with a systemd user manager.
 """
 import argparse
 import datetime as dt
@@ -58,10 +60,11 @@ DISK_STOP, DISK_START = 3 * GIB, 6 * GIB  # a session is cut off below the first
 IDLE_S = 3 * 3600                         # no output for this long: the session hangs
 MAX_NUDGES, MAX_ERRORS = 8, 6
 SECTIONS = ("Leftover issues", "For the user")
+HOMES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")   # kept in state.json: a systemd service does not see them
 
-GO_ON = ("Look at `git status`, `git log` and this todo's change log to see how far you got, then do the rest. "
+GO_ON = ("Commands and sub-agents you had started no longer run. Look at `git status`, `git log` and this todo's change log to see how far you got, then do the rest. "
          "Everything in the original instruction still holds.")
-CLOSE_SCHEMA = json.dumps({
+CLOSE_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["archived", "dependents_can_start", "reason", "items"],
     "properties": {
@@ -73,7 +76,7 @@ CLOSE_SCHEMA = json.dumps({
             "properties": {
                 "what": {"type": "string"},
                 "outcome": {"type": "string", "enum": ["fixed", "merged", "dropped", "user"]},
-                "detail": {"type": "string"}}}}}})
+                "detail": {"type": "string"}}}}}}
 
 RUN = REPO = None   # the run directory and the work directory
 P, S = {}, {}       # plan.json and state.json
@@ -159,8 +162,8 @@ def load_mail_settings():
 
 
 def child_env():
-    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE") or k == "CLAUDE_CONFIG_DIR"}
-    env.update(PATH=S["path"], TMPDIR=S["tmp"], DISABLE_AUTOUPDATER="1",
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "CODEX"))}   # of the calling session
+    env.update(S["env"], PATH=S["path"], TMPDIR=S["tmp"], DISABLE_AUTOUPDATER="1",
                BASH_MAX_TIMEOUT_MS=str(3600 * 1000),                      # long test runs
                CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=str(4 * 3600 * 1000))  # `claude -p` waits for background commands
     return env
@@ -223,6 +226,154 @@ def fresh_tmp():
     Path(S["tmp"]).mkdir(mode=0o700, exist_ok=True)
 
 
+# ---------- the tools the sessions run with ----------
+# Everything that differs between them. One more tool: one more class, entered in TOOLS, and its
+# environment variables in HOMES and child_env().
+#   command()  one turn of a session, the prompt comes on stdin
+#   event()    reads a line of the output: `s` gets begun, sid, model; `res` gets ok, text, result, limit
+#   problem()  why the tool cannot work in this repository, "" when it can
+
+def usage(week):
+    S["usage"] = week
+    if week >= P.get("weekly_stop", 0.9):
+        halt(f"{week:.0%} of the weekly usage is spent", "/flow resume once the week has been reset.")
+
+
+class Claude:
+    program, go, history = "claude", "/holo:go {{ID}}", "claude --resume <id>"
+
+    @staticmethod
+    def problem(program, repo):
+        return ""                      # a missing plugin shows in the first event
+
+    @staticmethod
+    def command(t, name, s, schema):
+        if not s.get("begun"):
+            s["sid"] = str(uuid.uuid4())
+        return [S["program"], "-p", "--model", P["model"], *(["--effort", P["effort"]] if P.get("effort") else []),
+                "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose",
+                "-n", f"flow {t['id']} {name}", "--resume" if s.get("begun") else "--session-id", s["sid"],
+                "--disallowedTools", "AskUserQuestion", "EnterPlanMode",
+                *(["--json-schema", json.dumps(schema)] if schema else [])]
+
+    @staticmethod
+    def event(s, res, ev):
+        kind = ev.get("type")
+        if kind == "system" and ev.get("subtype") == "init":
+            s.update(begun=True, model=ev.get("model"))
+            save()
+            if "holo:go" not in ev.get("slash_commands", []):
+                halt("new sessions in this repository do not have the holo plugin (`/holo:go`)",
+                     "Install or enable the plugin, then /flow resume.")
+        elif kind == "rate_limit_event":
+            info = ev.get("rate_limit_info") or {}
+            res["limit"] = {"full": info.get("status") == "rejected", "resets": info.get("resetsAt")}
+            week = ((info.get("unifiedWindows") or {}).get("seven_day") or {}).get("utilization")
+            if week is not None:
+                usage(week)
+        elif kind == "result":            # can come more than once: the last status counts, no message is lost
+            res["ok"] = not ev.get("is_error")
+            res["text"] = f"{res['text']}\n\n{ev.get('result') or ''}".strip()
+            res["result"] = ev.get("structured_output") or res["result"]
+
+
+class Codex:
+    program, go, history = "codex", "$go {{ID}}", "codex resume <id>"
+    began = looked = 0.0     # this turn, and the last look at the usage
+
+    @staticmethod
+    def problem(program, repo):
+        if not (Path(repo) / ".agents/skills/go/SKILL.md").exists():
+            return "Codex reads the skills from `.agents/skills/`, and there is no `go` in it: /holo:update in Claude Code creates it"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CODEX") or k in HOMES}   # as child_env()
+        config = Path(env.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+        own = config.exists() and re.search(r"^model_provider\s*=", config.read_text(encoding="utf-8"), re.M)
+        if not own and subprocess.run([program, "login", "status"], env=env, capture_output=True).returncode:
+            return "`codex` is not logged in (`codex login`)"
+        return ""
+
+    @staticmethod
+    def command(t, name, s, schema):
+        if schema:
+            write(RUN / "schema.json", json.dumps(schema))
+        Codex.began = Codex.looked = time.time()
+        return [S["program"], "exec", *(["resume", s["sid"]] if s.get("begun") else []), "--json", "-m", P["model"],
+                *(["--effort", P["effort"]] if P.get("effort") else []), "--dangerously-bypass-approvals-and-sandbox",
+                *(["--output-schema", str(RUN / "schema.json")] if schema else []), "-"]
+
+    @staticmethod
+    def event(s, res, ev):
+        kind, item = ev.get("type") or "", ev.get("item") or {}
+        if kind == "thread.started":
+            s.update(begun=True, sid=ev.get("thread_id"), model=P["model"])
+            save()
+        elif kind == "item.completed" and item.get("type") == "agent_message":
+            res["last"] = item.get("text") or ""      # what comes before the last one is commentary
+        elif kind == "turn.completed":
+            res.update(ok=True, text=res.get("last", ""))
+            try:
+                res["result"] = json.loads(res["text"])
+            except ValueError:
+                pass
+        elif kind in ("turn.failed", "error"):        # an `error` alone can be a reconnect: `turn.completed` corrects it
+            error = ev.get("error") if isinstance(ev.get("error"), dict) else ev
+            res.update(ok=False, text=str(error.get("message") or ""))
+            res["limit"] = Codex.refused(res["text"])
+        if s.get("begun") and (kind == "turn.completed" or time.time() - Codex.looked >= 60):
+            Codex.looked = time.time()
+            week = Codex.week(s["sid"])
+            if week is not None:
+                usage(week)
+
+    @staticmethod
+    def refused(message):
+        """The limit a refused turn names: "... usage limit ... try again at [Dec 22nd, 2026] 10:00 AM."."""
+        found = re.search(r"usage limit.*try again at (?:(\w{3} \d+)\w\w, (\d{4}) )?(\d+:\d\d [AP]M)", message, re.S)
+        if not found:
+            return {}
+        day = f"{found[1]} {found[2]}" if found[1] else dt.date.today().strftime("%b %d %Y")
+        try:
+            resets = dt.datetime.strptime(f"{day} {found[3]}", "%b %d %Y %I:%M %p")
+        except ValueError:
+            return {}
+        if not found[1] and resets < dt.datetime.now():
+            resets += dt.timedelta(days=1)
+        if resets - dt.datetime.now() > dt.timedelta(hours=6):    # longer than the short window: the week is spent
+            usage(1.0)
+        return {"full": True, "resets": resets.timestamp()}
+
+    @staticmethod
+    def week(sid):
+        """The share of the weekly limit that is spent. Codex does not print it; it stands in its own record of
+        the session. None when that says nothing yet: what is older than this turn may be from before a reset."""
+        home = Path(child_env().get("CODEX_HOME") or Path.home() / ".codex")
+        try:
+            for f in home.glob(f"sessions/*/*/*/rollout-*{sid}*.jsonl"):
+                with open(f, "rb") as record:
+                    record.seek(max(0, f.stat().st_size - 2 ** 21))
+                    lines = record.read().splitlines()[1:]
+                for line in reversed(lines):
+                    if b'"rate_limits"' not in line:
+                        continue
+                    entry = json.loads(line)
+                    if dt.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp() < Codex.began:
+                        break
+                    limits = entry["payload"]["rate_limits"] or {}
+                    for w in (limits.get("primary"), limits.get("secondary")):
+                        if w and w["window_minutes"] >= 10000:       # a week has 10080
+                            return w["used_percent"] / 100
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:   # its format is Codex's own affair
+            log(f"weekly usage not readable: {e!r}", activity=False)
+        return None
+
+
+TOOLS = {"claude": Claude, "codex": Codex}
+
+
+def tool():
+    return TOOLS[P.get("tool") or "claude"]
+
+
 # ---------- sessions ----------
 
 def folder(t):
@@ -236,7 +387,7 @@ def spawn(cmd, **kw):
         try:
             return subprocess.Popen(cmd, cwd=REPO, env=child_env(), text=True, encoding="utf-8", errors="replace",
                                     start_new_session=True, **kw)
-        except FileNotFoundError:   # `claude` is missing for a few seconds while npm updates it
+        except FileNotFoundError:   # the program is missing for a few seconds while npm updates it
             if n == 29:
                 raise
             time.sleep(10)
@@ -254,22 +405,19 @@ def end(p):
             pass
 
 
-def turn(t, name, prompt, extra):
-    """One `claude -p` run to its exit; continues the session when it began before."""
+def turn(t, name, prompt, schema):
+    """One run of the tool to its exit; continues the session when it began before."""
     s, d = t["sessions"][name], folder(t)
-    if not s.get("begun"):
-        s["sid"] = str(uuid.uuid4())
-    cmd = [S["claude"], "-p", "--model", P["model"], *(["--effort", P["effort"]] if P.get("effort") else []),
-           "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose",
-           "-n", f"flow {t['id']} {name}", "--resume" if s.get("begun") else "--session-id", s["sid"],
-           "--disallowedTools", "AskUserQuestion", "EnterPlanMode", *extra]
-    log(f"{t['id']} {name}: session {s['sid']} {'goes on' if s.get('begun') else 'starts'}")
+    cmd = tool().command(t, name, s, schema)
+    which = f"session {s['sid']} goes on" if s.get("begun") else "a new session starts"
+    log(f"{t['id']} {name}: {which}")
     with open(d / f"{name}.prompts.md", "a", encoding="utf-8") as f:
-        f.write(f"\n<!-- {now()} session {s['sid']} -->\n\n{prompt}\n")
+        f.write(f"\n<!-- {now()} {which} -->\n\n{prompt}\n")
     res = {"ok": False, "text": "", "result": None, "limit": {}, "cut": ""}
     lines, quiet = queue.Queue(), 0
     with open(d / f"{name}.stream.jsonl", "a", encoding="utf-8") as raw, \
             open(d / f"{name}.stderr.log", "a", encoding="utf-8") as err:
+        said = err.tell()
         p = spawn(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
 
         def pump():
@@ -302,53 +450,41 @@ def turn(t, name, prompt, extra):
                 if line:
                     raw.write(line)
                     raw.flush()
-                    event(t, s, res, line)
+                    event(s, res, line)
         finally:
             end(p)
     if res["text"]:   # every closing message, a later one often only says "done"
         with open(d / f"{name}.final.md", "a", encoding="utf-8") as f:
             f.write(res["text"] + "\n\n")
+    elif not res["ok"]:   # it did not even start: the reason stands in stderr only
+        with open(d / f"{name}.stderr.log", encoding="utf-8", errors="replace") as err:
+            err.seek(said)
+            res["why"] = err.read().replace("\0", "").strip()
     return res
 
 
-def event(t, s, res, line):
+def event(s, res, line):
     try:
         ev = json.loads(line)
     except ValueError:
         return
-    kind = ev.get("type")
-    if kind == "system" and ev.get("subtype") == "init":
-        s.update(begun=True, model=ev.get("model"))
-        save()
-        if "holo:go" not in ev.get("slash_commands", []):
-            halt("new sessions in this repository do not have the holo plugin (`/holo:go`)",
-                 "Install or enable the plugin, then /flow resume.")
-    elif kind == "rate_limit_event":
-        res["limit"] = ev.get("rate_limit_info") or {}
-        week = ((res["limit"].get("unifiedWindows") or {}).get("seven_day") or {}).get("utilization")
-        if week is not None:
-            S["usage"] = week
-            if week >= P.get("weekly_stop", 0.9):
-                halt(f"{week:.0%} of the weekly usage is spent", "/flow resume once the week has been reset.")
-    elif kind == "result":            # can come more than once: the last status counts, no message is lost
-        res["ok"] = not ev.get("is_error")
-        res["text"] = f"{res['text']}\n\n{ev.get('result') or ''}".strip()
-        res["result"] = ev.get("structured_output") or res["result"]
+    if isinstance(ev, dict):
+        tool().event(s, res, ev)
     S["seen"] = now()
     save(throttle=60)
 
 
 def limit_wait(res):
     """Seconds to wait when the usage limit ended the turn, else 0."""
-    info, rejected = res["limit"], res["limit"].get("status") == "rejected"
-    if res["ok"] or not (rejected or re.search(r"(hit|reached) your .{0,40}limit|usage limit|limit reached",
+    full = res["limit"].get("full")
+    if res["ok"] or not (full or re.search(r"(hit|reached) your .{0,40}limit|usage limit|limit reached",
                                                res["text"], re.I)):
         return 0
-    left = (info.get("resetsAt") or 0) - time.time()
-    return min(left + 90, 8 * 86400) if rejected and left > 0 else 900
+    left = (res["limit"].get("resets") or 0) - time.time()
+    return min(left + 90, 8 * 86400) if full and left > 0 else 900
 
 
-def drive(t, name, prompt, check, extra=()):
+def drive(t, name, prompt, check, schema=None):
     """Continue one session until check() passes. Returns (passed, what check() found)."""
     s = t["sessions"].setdefault(name, {"nudges": 0})
     text, errors = prompt, 0
@@ -359,7 +495,7 @@ def drive(t, name, prompt, check, extra=()):
         text = f"The runner was restarted and your last turn may have been cut off. {GO_ON} The instruction again:\n\n{prompt}"
     while True:
         wait_until(disk_problem)
-        res = turn(t, name, text if s.get("begun") else prompt, extra)
+        res = turn(t, name, text if s.get("begun") else prompt, schema)
         ok, missing, found = check(res)
         if ok:
             return True, found
@@ -370,16 +506,16 @@ def drive(t, name, prompt, check, extra=()):
             pause(wait)
             text = f"The usage limit has been reset. {GO_ON}"
         elif res["cut"] or not res["ok"]:
-            errors, why = errors + 1, res["cut"] or res["text"][-300:] or "no message"
+            errors, why = errors + 1, res["cut"] or res["text"][-300:] or res.get("why", "")[-300:] or "no message"
             if res["cut"]:
                 fresh_tmp()
             log(f"{t['id']} {name}: the session broke off ({errors}): {why}")
             text = f"Your last turn broke off ({why}); the temporary directory may have been emptied. {GO_ON}"
             if errors % MAX_ERRORS == 0:
-                t["problems"].append(f"{name}: session {s['sid']} kept failing, a new one took over")
+                t["problems"].append(f"{name}: session {s.get('sid') or '(never began)'} kept failing, a new one took over")
                 notify("needs_human", f"{t['id']}: sessions keep failing: {why}",
                        "Look at /flow status; the run keeps trying.")
-                s["begun"] = False
+                s.update(begun=False, sid=None)
                 prompt += ("\n\n## Taking over\nAn earlier session on this todo broke off. Look at `git status`, `git log` "
                            "and the newest change log first. Continue its log and its changes; no second log, throw nothing away.")
             pause(min(60 * 2 ** (errors - 1), 1800))
@@ -389,7 +525,8 @@ def drive(t, name, prompt, check, extra=()):
             if s["nudges"] > MAX_NUDGES:
                 t["problems"].append(f"{name}: not finished after {MAX_NUDGES} reminders: {missing}")
                 return False, found
-            text = f"Not finished yet: {missing}. Nobody will answer a question. Do the rest as instructed and commit it."
+            text = (f"Not finished yet: {missing}. Nobody will answer a question, and commands you had started no longer run. "
+                    "Do the rest as instructed and commit it.")
 
 
 # ---------- when a session is through ----------
@@ -451,7 +588,7 @@ def close_check(t):
 def fill(name, t, **more):
     text = (RUN / "prompts" / name).read_text(encoding="utf-8")
     limits = (RUN / "prompts/execute.md").read_text(encoding="utf-8").split("## Limits\n", 1)[1].strip()
-    values = {"LIMITS": limits, "ID": t["id"], "BRANCH": P["branch"], "TODO": P["todo_file"],
+    values = {"GO": tool().go, "LIMITS": limits, "ID": t["id"], "BRANCH": P["branch"], "TODO": P["todo_file"],
               "ARCHIVE": P["archive_file"], "TMP": S["tmp"],
               "ANSWERS": t["answers"] or "nothing beyond the entry",
               "RED_LINES": "\n".join(f"- {x}" for x in P["red_lines"]), **more}
@@ -498,7 +635,7 @@ def run_todo(t):
         t["stage"] = "close"
         save()
         check_stop()
-    ok, data = drive(t, "close", close_prompt(t), close_check(t), ("--json-schema", CLOSE_SCHEMA))
+    ok, data = drive(t, "close", close_prompt(t), close_check(t), CLOSE_SCHEMA)
     if not ok:
         return settle(t, "failed", "the close-out session did not get through", False)
     t["close"] = data
@@ -537,7 +674,7 @@ def report():
         return str(x or "").replace("\n", " ").replace("|", "\\|")
 
     out = [f"# Flow report: {S['id']}", "", f"**State**: {state}", "",
-           f"`{P['repo']}` on `{P['branch']}`, {P['model']} / {P.get('effort') or 'default effort'}, "
+           f"`{P['repo']}` on `{P['branch']}`, {tool().program}, {P['model']} / {P.get('effort') or 'default effort'}, "
            f"started {S['created']}, "
            + (f"weekly usage {S['usage']:.0%}" if "usage" in S else "weekly usage not known yet"), "",
            "| Todo | Result | In short | Commits | Change log |", "|---|---|---|---|---|"]
@@ -567,7 +704,7 @@ def report():
     out += ["", "## What needs you", "", "Open questions, decisions taken in your place, and what only a person can do.",
             *(needs or ["", "Nothing so far."])]
     out += ["", "## What was left over, and what became of it", *(left or ["", "Nothing so far."])]
-    out += ["", "## Sessions", "", "`claude --resume <id>` shows the whole course.", "",
+    out += ["", "## Sessions", "", f"`{tool().history}` shows the whole course.", "",
             "| Todo | Step | Session | Model |", "|---|---|---|---|"]
     out += [f"| {t['id']} | {n} | `{s.get('sid')}` | {s.get('model')} |" for t in S["todos"] for n, s in t["sessions"].items()]
     return "\n".join(out) + "\n"
@@ -593,9 +730,9 @@ def lock(gitdir):
         return None
 
 
-def find_claude():
+def find(program):
     for _ in range(30):               # missing for a few seconds while npm updates it
-        path = shutil.which("claude")
+        path = shutil.which(program)
         if path:
             return path
         time.sleep(2)
@@ -619,8 +756,13 @@ def plan_errors(p, background):
             bad.append(f"{t['id']} is listed twice")
         bad += [f"{t['id']} needs {n}, which does not come before it" for n in t.get("needs", []) if n not in seen]
         seen.append(t["id"])
-    if not bad and not find_claude():
-        bad.append("`claude` is not on the PATH")
+    name = p.get("tool") or "claude"
+    if name not in TOOLS:
+        bad.append(f"`tool` is {name!r}, known are: {', '.join(TOOLS)}")
+    elif not bad:
+        program = find(TOOLS[name].program)
+        problem = TOOLS[name].problem(program, p["repo"]) if program else f"`{TOOLS[name].program}` is not on the PATH"
+        bad += [problem] if problem else []
     if background and (not shutil.which("systemctl") or systemctl("show-environment").returncode):
         bad.append("there is no systemd user manager here: only --foreground works")
     return bad
@@ -646,7 +788,8 @@ def start(args):
     write(run_dir / "plan.json", json.dumps(plan, ensure_ascii=False, indent=1))
     write(run_dir / "state.json", json.dumps({
         "id": run_id, "created": now(), "background": not args.foreground, "git_dir": git_dir(plan["repo"]),
-        "claude": find_claude(), "path": os.environ["PATH"], "tmp": f"/tmp/hf-{uuid.uuid4().hex[:6]}",
+        "program": find(TOOLS[plan.get("tool") or "claude"].program), "path": os.environ["PATH"],
+        "env": {k: os.environ[k] for k in HOMES if os.environ.get(k)}, "tmp": f"/tmp/hf-{uuid.uuid4().hex[:6]}",
         "finished": None, "stopped": None,
         "todos": [{"id": t["id"], "needs": t.get("needs", []), "answers": t.get("answers", ""), "stage": "waiting",
                    "result": None, "logs": [], "problems": [], "sessions": {}} for t in plan["todos"]]}))
@@ -689,6 +832,8 @@ def launch():
         begun = any(s.get("begun") for t in S["todos"] for s in t["sessions"].values())
         if S.get("pid") != old and (begun or S["stopped"] or S["finished"]):
             break
+    time.sleep(3)    # a wrong model shows a moment after the session began
+    use(RUN)
     shown = systemctl("show", unit(), "-p", "ActiveState,SubState,MainPID,ControlGroup").stdout
     props = dict(x.split("=", 1) for x in shown.splitlines() if "=" in x)
     linger = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
@@ -698,7 +843,7 @@ def launch():
           f"survives: closing this session: yes; logout and reboot: {'yes' if linger == 'yes' else 'no, `loginctl enable-linger` changes that'}")
     for t in [t for t in S["todos"] if t["sessions"]][-1:]:
         step, s = list(t["sessions"].items())[-1]
-        works = f"model {s['model']}, /holo:go available" if s.get("begun") else "no answer yet"
+        works = f"{tool().program}, model {s['model']}, the skill `go` is there" if s.get("begun") else "no answer yet"
         print(f"session:  {t['id']} {step}, {s.get('sid')}, {works}")
     if S["stopped"]:
         print(f"stopped:  {S['stopped']}")
@@ -710,7 +855,7 @@ def run(run_dir):
     held = lock(S["git_dir"])
     if not held:
         sys.exit("another run is working on this repository")
-    for sig in (signal.SIGTERM, signal.SIGINT):
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit(0))
     load_mail_settings()
     S.update(pid=os.getpid(), stopped=None)

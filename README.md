@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/LeanderLXZ/holo/releases"><img src="https://img.shields.io/badge/version-v2.3.0-blue" alt="Version"></a>
+  <a href="https://github.com/LeanderLXZ/holo/releases"><img src="https://img.shields.io/badge/version-v2.4.0-blue" alt="Version"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin-7857ED" alt="Claude Code Plugin">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/LeanderLXZ/holo?color=blue" alt="License: MIT"></a>
 </p>
@@ -132,7 +132,8 @@ The two language axes shape every later skill invocation:
 ```text
 your-project/
 ├── CLAUDE.md                    # Claude Code entry point (auto-loaded each session)
-├── AGENTS.md                    # Mirror of CLAUDE.md for Codex / Cursor / other runtimes
+├── AGENTS.md                    # Mirror of CLAUDE.md for Codex / Cursor / other runtimes (only if you opt in)
+├── .agents/skills/              # Copy of the skills for those runtimes (same opt-in; /flow with Codex needs it)
 ├── README.md                    # Starter README for your project (placeholders filled in by /holo:init)
 ├── .gitignore                   # Sensible defaults for this scaffold
 ├── ai_context/                  # Cross-session memory — read at every session start
@@ -179,7 +180,7 @@ entry lives in its source file under [commands/](commands/) or
 | [`/plan`](skills/plan/SKILL.md) | Lock the current message into discuss-only mode. |
 | [`/do`](skills/do/SKILL.md) | **Lightweight** in-place edits for simple, small-scope changes. |
 | [`/go`](skills/go/SKILL.md) | **Full-flow** plan-to-ship ceremony for multi-file changes or anything touching `docs/` / `ai_context/`. |
-| [`/flow`](skills/flow/SKILL.md) | Run a list of todos **unattended**: all questions once at the start, a fresh `/go` session per todo in the background, one report of everything left for you. Claude Code only. |
+| [`/flow`](skills/flow/SKILL.md) | Run a list of todos **unattended**: all questions once at the start, a fresh `/go` session per todo in the background, one report of everything left for you. Claude Code or Codex. |
 | [`/commit`](skills/commit/SKILL.md) | Drive-by commit of the current working tree, with safety-net checks. |
 | [`/push`](skills/push/SKILL.md) | Fast-forward push the current branch to its remote. |
 | [`/forward`](skills/forward/SKILL.md) | Merge the current branch into one or more sibling branches. |

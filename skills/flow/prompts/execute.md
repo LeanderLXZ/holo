@@ -1,4 +1,4 @@
-/holo:go {{ID}}
+{{GO}}
 
 Nobody is at the keyboard. The user confirmed a run over several todos once and reads the result at the end. This message is the instruction for {{ID}}; its entry in `{{TODO}}` is the plan.
 
