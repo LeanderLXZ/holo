@@ -1,6 +1,7 @@
 ---
 name: fix
-description: Triage findings from /post-check / /full-review / /check-review into fix / todo / skip, then delegate fixes to /go or /do. Triggers: fix / fix it / triage findings / handle the review findings / /fix.
+description: >-
+  Triage findings from /post-check / /full-review / /full-review-team / /check-review into fix / todo / skip, then delegate fixes to /go or /do. Triggers: fix / fix it / triage findings / handle the review findings / /fix.
 ---
 
 > **Language**: per `ai_context/skills_config.md §Language`.
@@ -15,7 +16,7 @@ description: Triage findings from /post-check / /full-review / /check-review int
 
 # /fix — post-audit triage handoff
 
-Triage the findings of the most recent review — `/post-check`, `/full-review` or `/check-review` — into three buckets (**fix / todo / skip**) and delegate the fix bucket to `/go` or `/do`. `$ARGUMENTS`, if present, selects the review (a slug or a model keyword).
+Triage the findings of the most recent review — `/post-check`, either full audit or `/check-review` — into three buckets (**fix / todo / skip**) and delegate the fix bucket to `/go` or `/do`. `$ARGUMENTS`, if present, selects the review (a slug or a model keyword).
 
 The reviewer's recommended disposition is only a starting position; the user always picks. **Auto** accepts all recommendations as one bulk action; **Item-by-item** decides per finding. Open Questions (`OQ`) are triaged alongside `H` / `M` / `L` findings with their own wording (adopt / defer / skip).
 
@@ -24,7 +25,7 @@ The reviewer's recommended disposition is only a starting position; the user alw
 - `/fix` changes no code and writes nothing to disk: every landing is delegated to `/go` or `/do` through the fix brief.
 - It never writes `docs/todo_list.md` itself: todo registration goes through `/todo-add`, which owns the entry format, the update-versus-create match and the Index refresh.
 - It never runs `/post-check` after the fixes: re-verification is the user's call.
-- It does not re-render the review report; the source skill already printed it.
+- Read the full source even when the conversation shows a summary. Do not reprint the report.
 - No commit, no push.
 
 ## Progress
@@ -53,17 +54,28 @@ Three tiers; the first that resolves wins.
 
 1. **`$ARGUMENTS`** — a slug or a model keyword. Candidates:
    - a change log under `## Activity sources.Change logs.Path` whose filename contains the slug — it must carry a `## Review conclusion` writeback from `/post-check`, else it is not a candidate;
-   - a review report under `## Activity sources.Review reports.Path` whose filename contains the slug or matches the model keyword (`claude` / `opus` / `sonnet` / `haiku` / `codex` / `gpt` follow `/check-review`'s model-alias rules);
+   - a review report under `## Activity sources.Review reports.Path` whose filename contains the slug. For a recognized model keyword or concrete model ID, use [the model filters](../check-review/SKILL.md) on the host `{model}` field alone. Ignore theme matches and change logs for those filters.
    - an in-session `/check-review` output whose `Source Report` path contains the slug.
 
    Several candidates → the most recent. None → stop and list the slugs / model entries that exist under the two paths.
 2. **Most recent review in this session** — scan the conversation, newest first, for:
    - a `/post-check` report: the `## Scope` → `## Track 1` → `## Track 2` heading sequence (its Scope section names the log path);
-   - a `/full-review` report: the `## Findings` → `## Alignment Summary` → `## Residual Risks` → `## Open Questions / Ambiguities` → `## Recommendations` sequence (its closing `Report:` line names the archived file);
+   - a `/full-review` or `/full-review-team` result, including a compact summary ending with `Report: <path>`. Select that exact archive. A complete five-section report in the conversation without a path also qualifies.
    - a `/check-review` output: the `Source Report` → `Per-Finding Review` → `Proposed Execution Plan` sections.
-3. **Disk** — by modification time (`ls -1t`), not filename timestamp (a change log's filename dates the start of its `/go`, not the review): the most recent change log that contains a `## Review conclusion` section and the most recent review report; take whichever has the newer mtime.
+3. **Disk** — the most recent change log that contains a `## Review conclusion` section, by its `**Reviewed**` time (its filename dates the start of the `/go`), and the most recent review report, by the time in its filename; take the newer one. File times do not count: after a clone they are all the same.
 
-Nothing resolves → print "no recent `/post-check` / `/full-review` / `/check-review` output found in this session or on disk; run one of those skills first, then `/fix`." and **stop**. Findings are never guessed from commit messages or other text.
+If the most recent review is an audit that failed to archive or gave
+only a summary without a path, stop the session search and explain the
+gap. Do not fall back to disk. For a selected audit, check that its path
+is under the configured review directory and matches the filename pattern.
+Read the whole file. Verify `## Findings` → `## Alignment Summary` → `## Residual Risks` →
+`## Open Questions / Ambiguities` → `## Recommendations` in order. For a
+complete inline report without a path use those sections directly. Ignore
+quoted examples and paths in unrelated messages. If a selected reference
+is invalid, unreadable or incomplete, explain and stop. Never silently
+switch to another review or infer missing rows from a summary.
+
+Nothing resolves → print "no recent `/post-check` / `/full-review` / `/full-review-team` / `/check-review` output found in this session or on disk; run one of those skills first, then `/fix`." and **stop**. Findings are never guessed from commit messages or other text.
 
 A `/post-check` writeback in a change log holds counts only (several `## Review conclusion` blocks → the last one is current) — the findings themselves are in the report `/post-check` printed. When a change log is the source, read the findings from that report in this session; if the counts are non-zero and the report is not in the conversation, say so and stop (re-running `/post-check <slug>` regenerates it).
 
@@ -101,7 +113,7 @@ Print `Recommended: /go (or /do). Rationale: <one sentence — e.g. "fix subset 
 
 ## Step 3: Top-level mode dispatch (Auto / Item-by-item / Exit)
 
-**<ask tool>**, one question, always with all four options — rows that need input are handled inside Auto (4a.0), not by changing this ask:
+**<ask tool>**, one question, with all four options — rows that need input are handled inside Auto (4a.0), not by changing this ask. Only when nothing is recommended `fix` / `adopt` and nothing needs input, both Auto options are left out, since they would do nothing, and Item-by-item is the recommended one:
 
 `{N} findings (<counts>); recommended landing path: /<RECOMMENDED>. Choose how to proceed.` When `g > 0`, add that Auto will ask about those `{g}` findings and stay Auto for the rest.
 

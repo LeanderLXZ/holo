@@ -108,7 +108,7 @@ If the write fails (IO error, path not writable, permission denied) → stop and
 
 ### 3.0 Protected branch check
 
-`git branch --show-current` → `<X>`. Compare against `## Protected branch prefixes` (skip when `(none)`). `<X>` matches a prefix `<Y>` → stop: `/do` does not commit on a protected branch. Tell the user which prefix matched, that the modifications + LOG are already on disk, and that the way on is `/go` (it has an explicit branch-switch flow) or a manual commit after switching.
+`git branch --show-current` → `<X>`. Compare against `## Protected branch prefixes` (skip when `(none)`). `<X>` matches a prefix `<Y>` → stop: `/do` does not commit on a protected branch. Tell the user which prefix matched, that the modifications + LOG are already on disk, and the way on: `git switch -c <new branch>` takes them along, then `/commit`. `<X>` empty → say in 3.3 that no branch is checked out and the commit would belong to none. A merge or cherry-pick under way (`git status` says so) → stop: the commit would end it under this run's message.
 
 ### 3.1 Show the change summary
 
@@ -116,20 +116,20 @@ Run `git status --short` and `git diff --stat HEAD`; print both verbatim in fenc
 
 ### 3.2 Do-not-commit path scan
 
-Check the changed files from 3.1 against `## Do-not-commit paths` (skip when `(none)`). A match → stop: name the path and say it has to leave the change set before `/do` can commit (e.g. `git restore --staged <path>`, stash it, or drop the change). The user resolves it.
+Check this run's change set + LOG file against `## Do-not-commit paths` (skip when `(none)`); other files in the tree are not committed here. A match → stop: name the path and say that the change to it has to be taken back before `/do` can commit. The user resolves it.
 
 ### 3.3 Ask whether to commit
 
 **<ask tool>**: "`/do` modifications written + LOG recorded. Commit now?"
 
-1. **Commit now (recommended)** — `git add <change set + LOG file>`, then `git commit` with a message in the project's existing style.
+1. **Commit now (recommended)** — this run's change set + LOG file, with a message in the project's existing style.
 2. **Skip commit** — leave the working tree dirty; the user commits later (`/commit` or manual `git commit`).
 
 ### 3.4 Execute
 
 **Commit now**:
 
-- Stage only this run's change set + the Step 2 LOG file. Unrelated dirty files stay unstaged.
+- Stage exactly this run's change set + the Step 2 LOG file and look before you commit, in a call of its own: `git add <files> && git diff --cached --name-only`. Only these → `git commit -m '<message>'` (no `'` in the message). Also a file another session staged → `git commit -m '<message>' -- <files>`, deleted files and old names included, keeps it out. Git ignores the LOG (`git check-ignore -q <LOG>`) → commit without it and say so.
 - Message style per `git log --oneline -10` (match the prefix convention, e.g. `<slug>: ...` / `feat(...): ...` / `fix(...): ...`). Modifications and LOG file are **one commit**.
 - `git status` to confirm the change set landed, then print `/do complete; commit landed on <branch>; LOG: <path>`.
 

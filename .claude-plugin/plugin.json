@@ -1,7 +1,7 @@
 {
   "name": "holo",
-  "version": "2.4.0",
-  "description": "Disciplined AI-pair-programming workflow for Claude Code: plan-execute-verify cycle with both full-flow and lightweight execution paths, cross-file alignment audits, branch-aware git operations, and a structured task/log ledger.",
+  "version": "2.5.0",
+  "description": "AI pair programming for Claude Code with independent multi-model planning, change review and whole-repository audits, unattended todo runs, full and lightweight implementation workflows, branch-aware Git operations and a structured task ledger.",
   "author": {
     "name": "LeanderLXZ",
     "email": "leander.lxz@gmail.com"

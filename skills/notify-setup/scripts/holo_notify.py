@@ -27,6 +27,8 @@ Contract in short
 * `emit` never fails the caller: it always exits 0, including on bad
   arguments, missing config and SMTP errors, and one send is capped at
   30 seconds in total. Flags: `holo_notify.py emit --help`.
+* Free text (`--result`, `--action`) goes in single quotes: in double
+  quotes the shell runs whatever stands in backticks or `$(...)`.
 
 Event types (`emit --type`)
 ---------------------------
@@ -58,6 +60,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import smtplib
 import socket
 import ssl
@@ -576,6 +579,20 @@ def build_parser() -> _Parser:
     return parser
 
 
+def _unglue(argv: list[str]) -> list[str]:
+    """Take flags apart that arrived as one argument: zsh does not split an unquoted `$FLAGS`."""
+    out = []
+    for arg in argv:
+        if re.match(r"(emit|--[a-z][a-z-]*)\s", arg):
+            try:
+                out += shlex.split(arg)
+            except ValueError:  # an unpaired quote in the text
+                out += arg.split()
+        else:
+            out.append(arg)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     for stream in (sys.stdout, sys.stderr):
@@ -583,11 +600,16 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="backslashreplace")
         except Exception:
             pass
+    parser = build_parser()
     try:
-        args = build_parser().parse_args(argv)
+        try:
+            args = parser.parse_args(argv)
+        except _ArgError:  # only now: a text may itself begin with a flag
+            argv = _unglue(argv)
+            args = parser.parse_args(argv)
     except _ArgError as e:
         if argv and argv[0] == "emit":
-            _say(f"notify: not sent (bad arguments: {e})")
+            _say(f"notify: wrong call ({e}) — correct it and emit again")
             return 0
         print(f"holo_notify.py: {e}", file=sys.stderr)
         return 2

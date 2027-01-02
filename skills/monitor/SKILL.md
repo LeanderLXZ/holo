@@ -48,7 +48,7 @@ Default to `finite` when ambiguous; switch to `always-on` only when scenario exp
 
 Inventory in the first round, then refresh each round:
 
-- List PID + command line per skills_config.md `## Background processes` pgrep patterns (add any other scripts mentioned in the scenario / ad-hoc `$ARGUMENTS` overrides)
+- List PID + command line per skills_config.md `## Background processes` pgrep patterns, first letter in brackets (`pgrep -af '[t]rain.py'`), or the search finds its own shell (add any other scripts mentioned in the scenario / ad-hoc `$ARGUMENTS` overrides)
 - Read `.pid` / `.json` progress files at the process-artifact paths from skills_config.md `## Background processes`
 - Tail the latest log file at the process-log paths from skills_config.md `## Background processes`
 - User-specified custom paths take precedence
@@ -130,4 +130,4 @@ The read-only rule at the top governs this step — a problem is the moment it m
   - It cannot (Codex) → stay in the turn: wait with `sleep` in the shell, in several pieces when one call may not take that long, and send each report as a message in between. Say in the first round that the monitoring ends with this turn
 - User interrupt (question / instruction) → respond immediately, resume the cadence afterward
 - User says "stop" / "end monitoring" / `/stop` intent → halt, end a wait that is still running, and print a final summary (total runtime, final state, list of anomalies observed during this monitoring session)
-- All processes finished → proactively print "all processes finished" + final summary, halt the loop
+- All processes finished (at least one was seen running, or its log or progress file says that it is done; otherwise it has not started yet) → proactively print "all processes finished" + final summary, halt the loop

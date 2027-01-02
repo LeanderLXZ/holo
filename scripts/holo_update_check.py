@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -130,7 +131,9 @@ def take_snapshot(target_root: str, slug: str, file_paths: list[str]) -> str:
     ``datetime.now(timezone.utc)``. The project skeleton's shipped
     ``.gitignore`` does not ignore ``logs/file_snapshots/``: snapshots
     are persistent, user-restorable backups, and the consumer project
-    decides whether to commit them.
+    decides whether to commit them. Except a snapshot with a file that
+    git ignores: ``<snapshot_root>/.gitignore`` hides it, so that the
+    copy stays out of git like the original.
 
     Used by:
 
@@ -138,6 +141,9 @@ def take_snapshot(target_root: str, slug: str, file_paths: list[str]) -> str:
       ``/holo:update`` and ``/holo:init`` (snapshot the conflict files
       before a smart-merge or overwrite write; slug
       ``holo-reconcile-smart-merge``).
+    - Step 2b there (the files it translates in place; slug
+      ``holo-reconcile-translate``) and ``run_fix`` (Step 5b; slug
+      ``holo-reconcile-mirror``).
     - ``/compress-ai-context`` Steps 4a / 4.5b / 7a (plan-freeze
       snapshot before any sub-agent or coordinator ``Edit``).
 
@@ -174,6 +180,8 @@ def take_snapshot(target_root: str, slug: str, file_paths: list[str]) -> str:
     # The snapshot root is created on demand here — the project skeleton ships no
     # `logs/file_snapshots/` placeholder; the dir materializes on the first snapshot.
     os.makedirs(snapshot_dir, exist_ok=True)
+    if _git_may_ignore(target_root, file_paths):
+        _hide_from_git(snapshot_dir)
     for path in file_paths:
         if os.path.isabs(path):
             rel = os.path.relpath(path, target_root)
@@ -187,6 +195,52 @@ def take_snapshot(target_root: str, slug: str, file_paths: list[str]) -> str:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copy2(src, dest)
     return snapshot_dir
+
+
+def _git_may_ignore(target_root: str, paths: list[str]) -> bool:
+    """Whether git ignores one of the paths, or the file a link leads to.
+
+    Only a clear no counts as one. Where git gives no answer (no
+    repository, a path behind a link or in a submodule), a copy that is
+    hidden needlessly does less harm than a private one in a commit.
+    """
+    names = {
+        os.fsencode(real(os.path.join(target_root, p)))
+        for p in paths for real in (os.path.abspath, os.path.realpath)
+    }
+    try:
+        return subprocess.run(
+            ["git", "-C", target_root, "check-ignore", "--stdin", "-z"],
+            input=b"\0".join(sorted(names)), capture_output=True,
+        ).returncode != 1
+    except OSError:
+        return True
+
+
+def _hide_from_git(snapshot_dir: str) -> None:
+    """Hide one snapshot from git. The rule stands beside it: inside, a
+    restore that copies the whole directory back would replace the
+    project's own ``.gitignore``."""
+    root, name = os.path.split(snapshot_dir)
+    rules = Path(root, ".gitignore")
+    text = rules.read_text(encoding="utf-8") if rules.exists() else "/.gitignore\n"
+    if text and not text.endswith("\n"):
+        text += "\n"
+    rules.write_text(f"{text}/{name}/\n", encoding="utf-8")
+
+
+def _git_has(path: str) -> bool:
+    """Whether the last commit holds the file as it is on disk."""
+    folder, name = os.path.split(path)
+    try:
+        r = subprocess.run(
+            ["git", "-C", folder, "cat-file", "blob", f"HEAD:./{name}"],
+            capture_output=True,
+        )
+    except OSError:
+        return False
+    with open(path, "rb") as f:
+        return r.returncode == 0 and r.stdout == f.read()
 
 
 # ---------------------------------------------------------------------------
@@ -228,6 +282,11 @@ SHARED_SCRIPTS = {
     "compress-ai-context": ("holo_update_check.py", "sentinel_parse.py"),
 }
 
+# Every skill the plugin ships has had this line since v1.0.0. A mirror SKILL.md
+# without it is no earlier copy of a holo skill but the project's own skill
+# of that name.
+_HOLO_SKILL_MARK = "> **Language**: per `ai_context/skills_config.md"
+
 
 def _walk_files(top: str):
     """Yield every file under `top`; Python's bytecode caches are no assets."""
@@ -263,6 +322,9 @@ def agents_sync_check(
     skill whose plugin source is gone (deleted on --fix); skill-level
     ORPHAN (whole skill gone) is NEVER deleted on --fix — display-only,
     since a consumer may keep their own skills under `.agents/skills/`.
+    `own` names the STALE skills that are such a skill of the project: it
+    shares its name with a holo skill, and --fix replaces it. A skill the
+    mirror reaches through a link is one too: holo makes no links.
     """
     agents_dir = os.path.join(target_root, ".agents/skills")
     if other_agents == "no" or not os.path.isdir(agents_dir):
@@ -273,13 +335,14 @@ def agents_sync_check(
         )
         return {
             "skipped": True, "skip_reason": reason, "stale": [], "missing": [],
-            "orphan": [], "asset_orphan": [],
+            "orphan": [], "asset_orphan": [], "own": [],
         }
 
     stale: list[dict] = []
     missing: list[dict] = []
     orphan: list[dict] = []
     asset_orphan: list[dict] = []
+    own: list[str] = []
     plugin_names: set[str] = set()
     # name -> set of asset rel-paths (relative to skills/<name>/) the
     # plugin currently ships; used below to detect asset orphans.
@@ -296,9 +359,13 @@ def agents_sync_check(
         if not os.path.exists(target):
             missing.append(item)
             return
-        with open(target, encoding="utf-8") as f:
-            if f.read() != expected_mirror_content(source_path, name, source_type):
-                stale.append(item)
+        with open(target, encoding="utf-8", errors="replace") as f:
+            content = f.read()
+        if content != expected_mirror_content(source_path, name, source_type):
+            stale.append(item)
+            place = os.path.join(os.path.realpath(agents_dir), name, "SKILL.md")
+            if _HOLO_SKILL_MARK not in content or os.path.realpath(target) != place:
+                own.append(name)
 
     def check_asset(source_path: str, name: str, rel: str) -> None:
         target = os.path.join(agents_dir, name, rel)
@@ -358,7 +425,7 @@ def agents_sync_check(
 
     return {
         "skipped": False, "stale": stale, "missing": missing,
-        "orphan": orphan, "asset_orphan": asset_orphan,
+        "orphan": orphan, "asset_orphan": asset_orphan, "own": own,
     }
 
 
@@ -2524,14 +2591,24 @@ def run_fix(findings: dict, target_root: str) -> dict:
 
     Returns a dict with counts (`regenerated` / `created` / `deleted` /
     `template_copied` / `section_appended` / `field_appended` /
-    `gitignore_appended`) plus `orphan_kept`: a list of
+    `gitignore_appended`), `own_replaced` and `snapshot_dir` (the
+    project's own skills that were replaced, and where the copies lie;
+    None when none was needed), plus `orphan_kept`: a list of
     `{"name", "target_path"}` entries for every skill-level orphan that
     was detected. Skill-level orphans are NEVER deleted (a consumer may
     keep their own skills under `.agents/skills/`; see decisions.md #30);
     `orphan_kept` is display-only so JSON consumers (e.g. `/holo:update`)
     can surface them for optional manual cleanup. `asset_orphan` files
-    (inside a still-shipped skill) ARE still deleted — generated
-    artifacts, never user content.
+    (inside a still-shipped skill) ARE deleted.
+
+    Before it replaces a project's own skill, deletes an asset orphan or
+    replaces a file that the last commit does not hold as it is, it
+    copies those files with `take_snapshot()`. Committed copies of
+    earlier holo skills are replaced without one: git has them, and every
+    upgrade would otherwise leave up to 0.35 MB of them in the project.
+
+    `findings["fix_counts"]` is the returned dict from the start, so that
+    a caller can still name the copies when a later write fails.
     """
     counts: dict = {
         "regenerated": 0, "created": 0, "deleted": 0,
@@ -2539,8 +2616,10 @@ def run_fix(findings: dict, target_root: str) -> dict:
         "field_appended": 0,
         "gitignore_appended": 0,
         "claude_agents_lang_fixed": 0,
+        "own_replaced": [], "snapshot_dir": None,
         "orphan_kept": [],
     }
+    findings["fix_counts"] = counts
 
     def _write_mirror(item: dict) -> None:
         # SKILL.md goes through expected_mirror_content() (byte copy);
@@ -2557,6 +2636,16 @@ def run_fix(findings: dict, target_root: str) -> dict:
             f.write(content)
 
     a = findings.get("agents_sync", {})
+    own = counts["own_replaced"] = list(a.get("own", []))
+    at_risk = [
+        i for i in a.get("stale", [])
+        if i["name"] in own or not _git_has(i["target_path"])
+    ] + a.get("asset_orphan", [])
+    if at_risk:
+        counts["snapshot_dir"] = take_snapshot(
+            target_root, "holo-reconcile-mirror",
+            [os.path.relpath(i["target_path"], target_root) for i in at_risk],
+        )
     for item in a.get("stale", []):
         _write_mirror(item)
         counts["regenerated"] += 1
@@ -2574,10 +2663,10 @@ def run_fix(findings: dict, target_root: str) -> dict:
             "target_path": item["target_path"],
         })
 
-    # asset orphans: the mirror is a generated artifact, so an asset file
-    # absent from the plugin source is always a stale prior-version copy
-    # (never user content) — delete it directly, then prune any now-empty
-    # parent dirs up to (not including) the skill's mirror root.
+    # asset orphans: an asset file absent from the plugin source, normally
+    # a prior-version copy. Delete it (its copy is in the snapshot), then
+    # prune any now-empty parent dirs up to (not including) the skill's
+    # mirror root.
     for item in a.get("asset_orphan", []):
         fpath = item["target_path"]
         if os.path.isfile(fpath):
@@ -2684,6 +2773,8 @@ def _print_human(findings: dict, fix_counts: dict | None) -> None:
                     line += f"  ({rel})"
                 if label == "ORPHAN":
                     line += "  (kept — never deleted; manual cleanup if unwanted)"
+                if label == "STALE" and item["name"] in a.get("own", []):
+                    line += "  (the project's own; --fix copies it, then replaces it)"
                 print(line)
     print(f"missing_template: {len(findings['missing_template'])}")
     for item in findings["missing_template"]:
@@ -2795,6 +2886,10 @@ def _print_human(findings: dict, fix_counts: dict | None) -> None:
             f"gitignore_appended={fix_counts.get('gitignore_appended', 0)} "
             f"claude_agents_lang_fixed={fix_counts.get('claude_agents_lang_fixed', 0)}"
         )
+        for name in fix_counts.get("own_replaced", []):
+            print(f"  project's own skill replaced by holo's: {name}")
+        if fix_counts.get("snapshot_dir"):
+            print(f"  snapshot: {fix_counts['snapshot_dir']}")
         for entry in fix_counts.get("orphan_kept", []):
             print(
                 f"  orphan skill kept (never deleted): {entry['name']} "
@@ -2842,8 +2937,13 @@ def main() -> None:
     )
     fix_counts = None
     if args.fix:
-        fix_counts = run_fix(findings, args.target)
-        findings["fix_counts"] = fix_counts
+        try:
+            fix_counts = run_fix(findings, args.target)
+        except OSError:
+            copies = findings["fix_counts"]["snapshot_dir"]
+            if copies:
+                print(f"fix broken off; files copied before it: {copies}", file=sys.stderr)
+            raise
 
     if args.json:
         print(json.dumps(findings, indent=2, ensure_ascii=False))

@@ -104,15 +104,12 @@ case "$mode" in
     *)
         branch=$(git branch --show-current 2>/dev/null)
         if [ -z "$branch" ]; then
-            # `git branch --show-current` is empty for both detached HEAD
-            # AND a brand-new repo with no commits. Disambiguate via
-            # rev-parse so the banner doesn't mislead users on a fresh
-            # `git init`'d project (common for /holo:init's "empty
-            # project" path).
+            # Empty on a detached HEAD and outside a git repository. (A new
+            # repository without commits does print its branch.)
             if git rev-parse --verify HEAD >/dev/null 2>&1; then
                 branch="(detached HEAD)"
             else
-                branch="(no commits yet)"
+                branch="(not a git repository)"
             fi
         fi
         printf "[git] branch: %s\n" "$branch"

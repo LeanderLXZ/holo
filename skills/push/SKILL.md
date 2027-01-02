@@ -26,9 +26,11 @@ Track the steps so the run cannot lose its place (`$ARGUMENTS` parsing is not a 
 
 ## Step 1: Verify target branch
 
-- `git rev-parse --verify <target>` confirms the local branch exists; missing → stop and report.
+- `git show-ref --verify --quiet refs/heads/<target>` confirms the local branch exists (a tag does not count); missing → stop and report.
 - `git config --get branch.<target>.remote` + `branch.<target>.merge` give the tracking remote and remote branch name.
-  - No tracking → stop and ask the user whether `git push -u origin <target>` should set it up; continue only on an affirmative reply (then `origin` / `<target>` are the remote / remote branch, and the Step 3 push carries `-u`; if that remote branch does not exist yet there is nothing to compare — skip the Step 2 fetch and ahead / behind check and list all local commits).
+  - No tracking → look at `git remote -v`. No remote → say so and stop. One → stop and ask whether `git push -u <remote> <target>` should set it up. Several → name them with their addresses and let the user pick, without a recommendation: one of them may be public. Continue only on an affirmative reply (then `<remote>` / `<target>` are the remote / remote branch, and the Step 3 push carries `-u`).
+  - The remote branch has another name than `<target>` (a branch cut from `origin/main` tracks `main`) → stop and ask: a branch `<target>` of its own, tracked from now on (`-u`; recommended; which remote: as without tracking), or really `<remote>/<remote-branch>`?
+  - The remote branch to push to does not exist yet → nothing to compare: skip the Step 2 fetch and ahead / behind check and list the commits this remote does not have (`git log --oneline <target> --not --remotes=<remote>`).
 - HEAD does not need to be on the target branch: `git push <remote> <target>:<remote-branch>` pushes it without a checkout.
 
 ## Step 2: Pre-push inventory

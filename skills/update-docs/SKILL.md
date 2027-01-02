@@ -110,12 +110,14 @@ No other skill is invoked from this step; continue to Step 3.
 
 > **Language**: the ask (question + option labels) and the closing line are user-facing → `conversation_language`; the commit message is disk-bound → `content_language`. `✓`, `git`, file paths and the short SHA stay English.
 
+No branch is checked out (`git branch --show-current` is empty), a merge or cherry-pick is under way (`git status` says so), or git ignores the files (`git check-ignore -q <file>`) → say so instead of asking, and end. Ignores only some of them → leave those out and say so.
+
 **<ask tool>** — "Commit the N changed file(s) now?"
 
 1. **Commit now** — stage and commit just the files this run wrote / created
 2. **Don't commit** — leave them in the working tree
 
-**Commit now** → `git add <file1> <file2> …` — exactly the paths patched / created in Step 2; never `git add -A`, never sweep unrelated working-tree changes. Then a plain `git commit` with a one-line conventional-commit message in `content_language`, e.g. `docs: land <topic> into ai_context/ + docs/`. No `--amend`, no `--no-verify`, no `--force`, **no push**, and **no `/commit` invocation** — this is a raw `git add` + `git commit`, not a delegation. Print `✓ committed <short-sha> <message>`.
+**Commit now** → exactly the paths patched / created in Step 2, never `git add -A`. First `git add <files> && git diff --cached --name-only`, in a call of its own. Nothing else listed → `git commit -m '<message>'`; also a file another session staged → `git commit -m '<message>' -- <files>` keeps it out. One-line conventional-commit message in `content_language`, without a `'`, e.g. `docs: land <topic> into ai_context/ + docs/`. No `--amend`, no `--no-verify`, no `--force`, **no push**, and **no `/commit` invocation** — this is a raw `git add` + `git commit`, not a delegation. Print `✓ committed <short-sha> <message>`.
 
 **Don't commit** → say the files are left uncommitted and that `/commit` will persist them.
 

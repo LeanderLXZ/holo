@@ -1,6 +1,7 @@
 ---
 name: check-review
-description: Re-check the latest review report — verify each finding is still present + attach file:line evidence. Read-only; user confirms then /go. Triggers: re-check review / re-check codex review / check-review.
+description: >-
+  Re-check the latest review report — verify each finding is still present + attach file:line evidence. Read-only; user confirms then /go. Triggers: re-check review / re-check codex review / check-review.
 ---
 
 > **Language**: per `ai_context/skills_config.md §Language` — disk-bound output (logs / docs / commit messages / code comments / files written — this skill writes none) uses `content_language`; user-facing surface (chat prose / `AskUserQuestion` prompts and option labels / status lines / the re-check output rendered in chat) uses `conversation_language`. Code identifiers, file paths, field names, frontmatter keys, and structural prefixes (output section headings, `H1` / `M1` / `L1` / `OQ1`) stay English regardless.
@@ -11,9 +12,15 @@ Perform "truth re-check + plan design" on the **most recent** review report for 
 
 **Read-only**: no code change, no file written, no log, no commit. The output is a proposal; the user confirms or adjusts, then lands it through `/fix` or `/go`.
 
+Both /full-review and /full-review-team archive one complete report. A
+team report uses the host model in the filename and header. Model filters
+apply to that host. Always re-check from the archive, including items
+omitted from a conversation summary.
+
 `$ARGUMENTS` = model filter keyword, **optional**:
 - Empty → no model filter; take the **latest by timestamp** in the directory
-- `claude` / `opus` / `sonnet` / `haiku` → synonymous aliases; match reports whose `{model}` slug begins with `opus-` / `sonnet-` / `haiku-` (the Claude family is one source)
+- `claude` / `opus` / `sonnet` / `haiku` / `fable` → match host slugs beginning with `opus-`, `sonnet-`, `haiku-` or `fable-`
+- `agy` / `gemini` → match `gemini` and slugs beginning with `gemini-`
 - `codex` / `gpt` → synonymous aliases; match reports whose slug is `codex` or begins with `gpt-` (codex and the gpt series are one source)
 - `gpt-5`, `opus-4-7` and similar concrete slugs → exact match
 - Argument given but no match → error out, listing every model slug in the directory with the timestamp of its most recent report
@@ -37,7 +44,7 @@ Read the selected report in full and break it into an item checklist by section 
 - Core `ai_context/` files: conventions / requirements / architecture / decisions / handoff (if this project's `ai_context/` is structured differently, every `.md` file there)
 - `docs/requirements.md`, `docs/architecture/`
 - The code files and lines the report references: read the **current** code; do not rely on the report's quoted excerpts
-- When commits landed since the report: `git log --since={report timestamp} --oneline` to spot entries that may already be fixed
+- Commits that landed since the report, to spot entries that may already be fixed: `git log <commit>..HEAD --oneline`, where `<commit>` is the one that added the report (`git log --diff-filter=A --format=%h -- <report>`). A report that is not in git: `git log --since='<report time> <timezone>' --oneline`, with the timezone of `## Timezone`, or git reads the time as local
 
 ## 3. Re-check each entry
 

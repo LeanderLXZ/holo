@@ -397,9 +397,8 @@ takes a pre-write snapshot:
   `CLAUDE.md`, `ai_context/decisions.md`).
 
 Snapshots are write-once for the run; the consumer can copy a file
-back to undo a bad merge. No automatic rotation — `logs/` is
-gitignored on `develop` and never reaches `main`, so accumulation is
-the user's housekeeping concern.
+back to undo a bad merge. No automatic rotation: accumulation is the
+user's housekeeping concern.
 
 ## Review report (chat-side)
 

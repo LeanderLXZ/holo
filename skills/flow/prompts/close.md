@@ -1,6 +1,8 @@
-Another session has just worked on {{ID}} with `/go` and reviewed its own change. Settle what it left over, then settle the entry. This message is the instruction. Nobody is at the keyboard: never stop to ask, and do not call a skill.
+Another session has just worked on {{ID}} with `/{{SKILL}}` and reviewed its own change. Settle what it left over, then settle the entry. This message is the instruction. Nobody is at the keyboard: never stop to ask, and do not call a skill.
 
 Read first: the change log `{{LOG}}`, that session's closing messages `{{FINAL}}`, and the entry [{{ID}}] in `{{TODO}}`.
+
+{{TEAM}}
 
 ## 1. The leftovers
 They are everything under `## Leftover issues` of the log, and any problem or suggestion in the closing messages that is missing there. For each one read the code it is about, then decide:
@@ -19,7 +21,7 @@ No second review of the change, no search for new problems, no new todo entries.
 - Can a todo that needs {{ID}} start? Yes when what it builds on is there and works, even if {{ID}} itself stays open for an outside step.
 
 ## 3. Write it down, commit, end
-Append `## Close-out` to `{{LOG}}`: one line per leftover with what it is, the decision and the reason; "none" when there was nothing. Then put everything into one commit. It is the last step: change and test nothing after it. Return the structured result: `items` holds every leftover and nothing else, each understandable by itself, in the language of the log.
+Append `## Close-out` to `{{LOG}}`: one line per leftover with what it is, the decision and the reason; "none" when there was nothing. Then put everything into one commit; a change in the tree that is not yours goes into one of its own before it, named in `## Close-out`. It is the last step: change and test nothing after it. Return the structured result: `items` holds every leftover and nothing else, each understandable by itself, in the language of the log.
 
 ## Limits
 {{LIMITS}}

@@ -29,7 +29,7 @@ This skill degrades instead of stopping — an inventory is still useful without
 ## Step 2: Collect local branches
 
 - `git branch -vv` → per row: branch name, HEAD short sha, tracking branch, ahead/behind counts
-- Per branch `git log -1 --format='%cI %s' {branch}` → last commit ISO time + subject
+- `git for-each-ref refs/heads --format='%(refname:short) %(committerdate:iso-strict) %(contents:subject)'` → last commit ISO time + subject of every branch in one call (also for a branch named like a directory)
 - Age = `now - last_commit`, printed as "3d 4h"; `now` comes from the `## Timezone` command template (system clock when that section is unavailable)
 
 ## Step 3: Collect remote branches
@@ -46,7 +46,7 @@ This skill degrades instead of stopping — an inventory is still useful without
 
 For each branch matching `## Protected branch prefixes` (shape: `<prefix>/*`):
 
-- Does the branch have an active worktree (Step 4 mapping)? If so, run `pgrep -f '{pgrep_pattern}'` against that worktree path.
+- Does the branch have an active worktree (Step 4 mapping)? If so, run `pgrep -f '{pgrep_pattern}'` against that worktree path, with the first letter in brackets (`'[t]rain.py'`), or it finds its own shell.
 - Or — with or without a worktree — derive from the pid-file paths under `## Background processes` (shape: `<artifact-dir>/{unit_id}/…/*.pid`): the branch name contains the unit id ∧ the pid-file's process is alive.
 
 Result: one "active process binding" flag per protected-prefix branch — true / false / unknown.
@@ -72,5 +72,5 @@ End with a **suggested actions** summary:
 
 - `Protected (abandoned)` → suggest checking whether `git branch -d` is safe (the user decides; the branch may still hold unmerged intermediate artifacts)
 - Local branch ahead with unpushed commits → `/push` may be needed
-- Local branch behind its tracking branch → `git fetch` / `git pull` may be needed
-- Worktree pointing at a deleted branch → `git worktree prune` may be needed
+- Local branch behind its tracking branch → the current one: `git pull`; any other: `git fetch <remote> <remote-branch>:<branch>` (`git pull` would only update the current one)
+- Worktree whose directory is gone → `git worktree prune` may be needed

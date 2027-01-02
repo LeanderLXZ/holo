@@ -85,7 +85,7 @@ Question 1: `Scan ai_context for stale entries to prune before compressing?`
 1. **No — compress only (recommended; faster)** — skip Steps 2–4 (prune phase)
 2. **Yes — prune first, then compress** — enter Steps 2–4 (prune phase)
 
-Question 2 (conditional): `Detected <N> decisions entries in the old single-file format. Migrate to the two-tier index + archive format (ai_context index + docs/decisions.md) before compressing?`
+Question 2 (only when there are such entries and `docs/decisions.md` exists; without that file print `docs/decisions.md missing — run /holo:update first` and do not ask): `Detected <N> decisions entries in the old single-file format. Migrate to the two-tier index + archive format (ai_context index + docs/decisions.md) before compressing?`
 
 1. **Yes — migrate (recommended)** — enter Step 4.5 after the prune phase (or directly, when prune was declined)
 2. **No — keep the current format** — skip Step 4.5; fat entries are then eligible for plain compression in Step 5 like any other bloated entry, and `/holo:update` will keep surfacing them as `decisions_fat_format` findings
@@ -250,7 +250,7 @@ c. **Coordinator apply (serial, docs / new-doc / Contents)**: after all sub-agen
 
 d. **Completion gate (re-scan + residue classification)**: re-run the Step 5 trigger check across the 5 ai_context files (file > 150 lines OR any single entry > 5 lines). Classify each entry that is still bloated against Step 6's frozen `deferred` list — the one the user saw and approved:
    - **deferred-by-design** — the entry-id is in the `deferred` list. Not a gate failure: print one line `residue: <N> entries deferred-by-design per Step 6 plan (acceptable):` followed by the list, and continue. Does not block Step 8.
-   - **missed-by-coordinator** — the entry-id is not in the `deferred` list: it was in `proposed_edits`, the user expected it compressed, and the apply did not bring it under the trigger. This is a hard gate failure. Print `COMPRESS completion-gate FAILED — <N> entries planned but not compressed:` followed by the residual list (file:entry-id + reason: file-still-too-long / entry-still-too-long + which sub-agent / Edit was responsible if known). The user can choose: (i) re-run `/compress-ai-context` (it picks up the residue); (ii) accept the residue (the entry stays bloated until the next round); (iii) roll back via Step 8's rollback ask.
+   - **missed-by-coordinator** — the entry-id is not in the `deferred` list: it was in `proposed_edits`, the user expected it compressed, and the apply did not bring it under the trigger. This is a hard gate failure. Print `COMPRESS completion-gate FAILED — <N> entries planned but not compressed:` followed by the residual list (file:entry-id + reason: file-still-too-long / entry-still-too-long + which sub-agent / Edit was responsible if known). The user can choose: (i) re-run `/compress-ai-context` (it picks up the residue); (ii) accept the residue (the entry stays bloated until the next round); (iii) roll back: Step 8c then asks, whatever the other checks say.
 
    The split keeps a user-approved deferral from looking like a silently skipped entry — one list governs both what the user agreed to skip (Step 6) and what counts as acceptable residue here.
 
@@ -266,7 +266,7 @@ Cheap and deterministic; a failure here means the apply phase broke something st
 
 1. **Sentinel integrity**: `python3 "<scripts>/sentinel_parse.py" --self-test`. Failure → flag `axis: sentinel — script self-test FAILED`.
 2. **Sentinel parse on touched files**: for each ai_context file touched by this run, re-parse via `<scripts>/sentinel_parse.py`'s `parse(path)`; failure → flag `axis: sentinel — <path> parse FAILED`. Edits are confined to gap content, so a failure here means something went wrong.
-3. **Drift sanity** (needs the whole plugin: with the mirror's copy skip it and print `Drift sanity skipped (reason: no plugin root; /holo:update checks it)`): `python3 "<scripts>/holo_update_check.py" --target . --json` produces a JSON dict where every finding-category list is empty (`agents_sync.stale/missing/orphan/asset_orphan = []`, `missing_template = []`, `missing_section = []`, `missing_field = []`, `gitignore_missing_lines = []`, `claude_agents_lang_drift = []`, `missing_l1_directive = []`, `l1_directive_drift = []`, `lang_mirror_drift = []`, `legacy_skip_marker = []`, `decisions_fat_format = []`, `sentinel_layout_drift = []`). Any non-empty list → flag `axis: drift — <category>: <N> findings` with the JSON snippet. Exception: `decisions_fat_format` non-empty when Step 4.5 did not run to completion this round (user declined at Step 1 Q2, or the Step 4.5a precondition stopped it) is expected and does not count as a verify failure — note it in the Step 8d wrap-up (one line: `decisions_fat_format: <N> entries remain unmigrated (migration declined/skipped)`); when Step 4.5 did complete, also carry its Step 4.5e migration summary into the wrap-up. This is the script's check mode; this skill never passes `--fix`.
+3. **Drift sanity** (needs the whole plugin: with the mirror's copy skip it and print `Drift sanity skipped (reason: no plugin root; /holo:update checks it)`): `python3 "<scripts>/holo_update_check.py" --target . --json` (plus `--other-agents no` when the project has no `AGENTS.md`) produces a JSON dict where every finding-category list is empty (`agents_sync.stale/missing/orphan/asset_orphan = []`, `missing_template = []`, `missing_section = []`, `missing_field = []`, `gitignore_missing_lines = []`, `claude_agents_lang_drift = []`, `missing_l1_directive = []`, `l1_directive_drift = []`, `lang_mirror_drift = []`, `legacy_skip_marker = []`, `decisions_fat_format = []`, `sentinel_layout_drift = []`). Any non-empty list → flag `axis: drift — <category>: <N> findings` with the JSON snippet. Exception: `decisions_fat_format` non-empty when Step 4.5 did not run to completion this round (user declined at Step 1 Q2, or the Step 4.5a precondition stopped it) is expected and does not count as a verify failure, nor does a missing `docs/decisions.md` that Step 1 already reported — note it in the Step 8d wrap-up (one line: `decisions_fat_format: <N> entries remain unmigrated (migration declined/skipped)`); when Step 4.5 did complete, also carry its Step 4.5e migration summary into the wrap-up. This is the script's check mode; this skill never passes `--fix`.
 4. **Import sanity**: `python3 -c "import sys; sys.path.insert(0, '<scripts>'); import holo_update_check; import sentinel_parse"` exits 0. Failure → flag `axis: import — <error>`.
 5. **External-reference sanity**: for each pruned `decisions.md` entry, grep the repo (excluding `logs/` + `docs/todo_list_archived.md`) for `decisions.md #N` references where `N` is the deleted entry's number; flag any that now point at a non-existent entry. (Compress preserves numbers, so this is empty for compress-only runs; refs left by the prune option "leave dangling refs" are expected flags and do not count as a verify failure.)
 
@@ -292,7 +292,7 @@ Three sub-agents in parallel, each read-only (no Edits, no Writes). Each brief c
 
 The coordinator aggregates the three reports into a single findings list.
 
-### c. Rollback ask (only when any axis flagged)
+### c. Rollback ask (when any axis flagged or the completion gate failed)
 
 If 8a–8b produced **any** flagged finding (including expected dangling refs from prune option 2 — the user still decides whether to accept them):
 
@@ -302,9 +302,9 @@ Question: `<N> verification findings flagged across <M> axes. How to handle?`
 
 1. **Accept — keep changes as-is, warning only (recommended when findings are intentional / minor)** — the round stays landed; flagged findings are echoed in the wrap-up summary as warnings; the user follows up later if needed.
 2. **Partial rollback — restore specific entries from snapshot** — wait for the user's per-entry instruction (e.g. "rollback decisions.md #14 + #15"); the coordinator `cp`s the enclosing files of those entries from the snapshot dir back to the working tree, which restores those files entirely (the snapshot holds whole files, not entries). Print which files were restored. Then re-run **8a only** to confirm there is no new structural break; if it passes, proceed to wrap-up; if it fails, surface the failure and let the user decide.
-3. **Full rollback — restore all touched files from snapshot** — `cp` the entire snapshot dir contents back over the working tree; the compress phase is reverted. Prune-phase changes (if any) stay landed — they have a separate snapshot. Print `COMPRESS phase fully rolled back from snapshot <path>`. Skip directly to the wrap-up.
+3. **Full rollback — restore all touched files from snapshot** (left out when there is nothing to take back: neither the compress phase nor a migration that failed its check changed a file) — `cp` the entire snapshot dir contents back over the working tree and delete the docs files this round created; the compress phase is reverted. Prune-phase changes (if any) stay landed — they have a separate snapshot. Print `COMPRESS phase fully rolled back from snapshot <path>`. Skip directly to the wrap-up.
 
-**No-findings path**: 8a and 8b both clean → print `✓ all verification axes clean` and proceed to wrap-up without an ask.
+**No-findings path**: 8a and 8b both clean and the completion gate passed → print `✓ all verification axes clean` and proceed to wrap-up without an ask.
 
 ### d. Wrap-up
 
@@ -323,13 +323,13 @@ If the prune phase was a no-op (Step 1 = no, or Step 2 found 0 stale) AND the co
 
 ## Step 9: Commit ask
 
-**Skip the step** (mark its progress entry `completed` + print one line `Step 9 skipped (reason: no on-disk changes)`) when the run produced no on-disk changes — the Step 8d "nothing to do" branch, or Full rollback in Step 8c. A partial rollback still leaves changes landed, so Step 9 runs.
+**Skip the step** (mark its progress entry `completed` + print one line `Step 9 skipped (reason: no on-disk changes)`) when the run produced no on-disk changes — the Step 8d "nothing to do" branch, or Full rollback in Step 8c with nothing landed by the prune or migration phase. A partial rollback still leaves changes landed, so Step 9 runs.
 
 Ask via **<ask tool>** — one question, two options:
 
 Question: `Commit the changes from this round?`
 
-1. **Yes — invoke /commit (recommended)** — hand off to `/commit`; it handles staging, split-by-logical-unit, and message style per project convention.
+1. **Yes — invoke /commit (recommended)** — hand off to `/commit` with the list of files this round changed: only these, not what else is changed in the tree; it handles staging, split-by-logical-unit, and message style per project convention.
 2. **No — leave changes unstaged** — print one line `Changes left in working tree; run /commit when ready.` and stop.
 
 This is the only commit hand-off; no push regardless of the answer.

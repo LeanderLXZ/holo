@@ -84,13 +84,13 @@ Compute the filename timestamp per `## Timezone` (Step 0). Pick:
 
 - `--ai` = `<ai>`, as in Step 1
 - `--slug` = a short kebab-case English topic distilled from the conversation
-- `--title` / `--kicker` = a human title for the header (`content_language`)
+- `--title` / `--kicker` = a human title for the header (`content_language`), in single quotes and without a `'`: in double quotes the shell runs what stands in backticks
 
 Run:
 
 ```
 python3 <script> \
-  --ai <ai> --slug <slug> --title "<title>" \
+  --ai <ai> --slug <slug> --title '<title>' \
   --timestamp <YYYY-MM-DD_HHMMSS> \
   --summary-file ${TMPDIR:-/tmp}/save-chat-summary.html \
   [--from <i>] [--to <j>]
@@ -107,12 +107,14 @@ The script writes `logs/chats/<timestamp>_<ai>_<slug>.html` (creating `logs/chat
 
 > **Language**: the ask (question + option labels) and the closing line are user-facing → `conversation_language`; the commit message is disk-bound → `content_language`. `✓`, `git`, `docs(chats)`, file paths and the short SHA stay English.
 
+No branch is checked out (`git branch --show-current` is empty), a merge or cherry-pick is under way (`git status` says so), or git ignores the file (`git check-ignore -q <file>`) → say so instead of asking, and end.
+
 **<ask tool>** — "Commit `logs/chats/<file>` now?"
 
 1. **Commit now** — stage and commit just the new HTML file
 2. **Don't commit** — leave it in the working tree
 
-**Commit now** → `git add logs/chats/<file>` — this one path only; never `git add -A`, never sweep unrelated working-tree changes. Then a plain `git commit` with a one-line conventional-commit message in `content_language`, e.g. `docs(chats): log <slug>`. No `--amend`, no `--no-verify`, no `--force`, **no push**, and **no `/commit` invocation** — this is a raw `git add` + `git commit`, not a delegation. Print `✓ committed <short-sha> <message>`.
+**Commit now** → this one path only, never `git add -A`. First `git add <file> && git diff --cached --name-only`, in a call of its own. Nothing else listed → `git commit -m '<message>'`; also a file another session staged → `git commit -m '<message>' -- <file>` keeps it out. One-line conventional-commit message in `content_language`, without a `'`, e.g. `docs(chats): log <slug>`. No `--amend`, no `--no-verify`, no `--force`, **no push**, and **no `/commit` invocation** — this is a raw `git add` + `git commit`, not a delegation. Print `✓ committed <short-sha> <message>`.
 
 **Don't commit** → say the file is left uncommitted and that `/commit` will persist it.
 

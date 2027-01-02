@@ -2,21 +2,26 @@
 """holo /flow runner: works through a list of todos, each in fresh Claude Code or Codex sessions.
 
 Per todo
-  execute  a new session runs the skill `go` on the todo and commits
+  execute  a new session runs `go` (team mode: `go-team`) and commits
   close    another new session settles what the first one left over, runs the
            project's tests when it changed code, and commits; nothing follows
 
 Commands
   start <plan.json> [--foreground]   check the plan, create the run, start it
-  status                             the newest run of this repository
-  stop [--now]                       after the current step, or at once
-  resume                             go on where the run stopped
+  status                             the runs of this repository that matter now
+  stop [<run>] [--now]               after the current step, or at once
+  resume [<run>]                     go on where the run stopped
   run <run-dir>                      the loop itself (called by `start` / systemd)
+
+One run at a time works in a directory. The main directory of a repository and each
+of its worktrees can have one at the same time, but never with the same todo.
 
 plan.json, written by the /flow skill
   repo, branch    the work directory and the branch checked out there
-  tool            what the sessions run with: "claude" (default) or "codex"
-  model, effort   for every session
+  tool            "claude" or "codex"
+  model, effort   inherit omitted values at start, then use the saved pair throughout
+  mode            "plain" (default) or "team" for /flow-team
+  team            optional limits: providers, project, web, balances, allow_fable
   test_command    the project's full test run, "" when there is none
   log_dir, todo_file, archive_file
                   from `ai_context/skills_config.md` §Activity sources
@@ -27,8 +32,8 @@ plan.json, written by the /flow skill
 
 A run lives in ~/.local/state/holo/flow/<run-id>/: `state.json` (a stopped,
 crashed or rebooted run goes on from it), `REPORT.md` (always up to date),
-`runner.log`, per todo the prompts and session streams, and a copy of this
-script and its prompts, so a plugin update does not change a running run.
+`runner.log`, per todo the prompts, session streams and test results, and a copy
+of this script and its prompts, so a plugin update does not change a running run.
 
 Claude sessions run in the permission mode `auto`; what would need a prompt is
 denied. Codex sessions run with full access, without sandbox and approvals: only
@@ -38,6 +43,7 @@ run needs Linux with a systemd user manager.
 import argparse
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import queue
@@ -52,6 +58,7 @@ import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+TEAM_SOURCE = HERE.parents[1] / "plan-team"
 ROOT = Path.home() / ".local/state/holo/flow"
 UNITS = Path.home() / ".config/systemd/user"
 
@@ -63,7 +70,16 @@ SECTIONS = ("Leftover issues", "For the user")
 HOMES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")   # kept in state.json: a systemd service does not see them
 
 GO_ON = ("Commands and sub-agents you had started no longer run. Look at `git status`, `git log` and this todo's change log to see how far you got, then do the rest. "
-         "Everything in the original instruction still holds.")
+         "Before you start any test, look at the results you already have. Everything in the original instruction still holds.")
+# The same rule as "Full tests" in skills/go/SKILL.md: a close-out does not read that file, and a long /go session may have lost it.
+RETRY = ("Let the output name every test as it finishes, and keep it in a file in the directory `{kept}/`, which outlives the temporary one. Look "
+         "there before you start: passes from before still hold. After a failure or an interruption do not start from the beginning. Run only what "
+         "failed, what a change since then could affect (also through other modules), what has no confirmed result (in flight included) and what "
+         "never started, such as a linter after `&&`, by test ID or in the smallest groups that cover it. A percentage or a last-failed list does not show what is unfinished. "
+         "Caused by the environment (port, memory, disk): only the tests it hit, once that works again; not within a few minutes, they stay open. "
+         "A retry the command makes by itself is one: record it, no blind repeat on top. The whole suite again only when a fix changes shared "
+         "behavior so broadly that the earlier results no longer hold. Write down what ran, what ran again and why, and what was skipped or has no "
+         "result; a gap leaves the check open.")
 CLOSE_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["archived", "dependents_can_start", "reason", "items"],
@@ -162,10 +178,16 @@ def load_mail_settings():
 
 
 def child_env():
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "CODEX"))}   # of the calling session
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("CLAUDE", "CODEX", "HOLO_FLOW_TEAM", "HOLO_TEAM_RUNNER"))}
     env.update(S["env"], PATH=S["path"], TMPDIR=S["tmp"], DISABLE_AUTOUPDATER="1",
                BASH_MAX_TIMEOUT_MS=str(3600 * 1000),                      # long test runs
                CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=str(4 * 3600 * 1000))  # `claude -p` waits for background commands
+    if team_run():
+        for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            env.pop(key, None)
+        env["HOLO_FLOW_TEAM"] = json.dumps(team_settings())
+        env["HOLO_TEAM_RUNNER"] = str(RUN / "plan-team/scripts/holo_team.py")
     return env
 
 
@@ -233,14 +255,83 @@ def fresh_tmp():
 #   event()    reads a line of the output: `s` gets begun, sid, model; `res` gets ok, text, result, limit
 #   problem()  why the tool cannot work in this repository, "" when it can
 
+def show_host_usage():
+    return not team_run() or (P["team"]["balances"] and tool().program in P["team"]["providers"])
+
+
 def usage(week):
     S["usage"] = week
     if week >= P.get("weekly_stop", 0.9):
-        halt(f"{week:.0%} of the weekly usage is spent", "/flow resume once the week has been reset.")
+        reason = f"{week:.0%} of the weekly usage is spent" if show_host_usage() else "execution host reached the weekly limit"
+        halt(reason, "/flow resume once the week has been reset.")
+
+
+def team_run():
+    return P.get("mode") == "team"
+
+
+def go_skill():
+    return "go-team" if team_run() else "go"
+
+
+def team_settings():
+    """Expose only routing settings to a session, never the plan or other todos."""
+    excluded = S.get("resting", [])
+    return dict(P["team"], model=P["model"], effort=P["effort"],
+                providers=[p for p in P["team"]["providers"] if p not in excluded])
+
+
+def balance_line(key):
+    if not team_run() or not P["team"]["balances"] or not P["team"]["providers"] or key not in S:
+        return ""
+    names = {"claude": "Claude", "codex": "Codex", "gemini": "AGY"}
+
+    def show(windows):
+        return ", ".join(f"{k} {v:g}%" for k, v in windows.items()) if windows else "unknown"
+
+    label = "latest, before stop" if key == "latest" and S.get("stopped") else key
+    return f"Remaining ({label}) · " + " · ".join(
+        f"{names[p]} {show(S[key].get(p))}" for p in P["team"]["providers"])
+
+
+def balance_lines(keys=("opening", "latest")):
+    lines = [line for key in keys if (line := balance_line(key))]
+    if lines and S.get("resting"):
+        lines.append("Weekly limit, peers paused: " + ", ".join(S["resting"]))
+    return lines + [""] if lines else []
+
+
+def refresh_balances():
+    """Reuse the last snapshot for the next step. Probe paused peers for resets."""
+    if not team_run() or not P["team"]["balances"] or not P["team"]["providers"]:
+        return
+    env = child_env()
+    env["HOLO_FLOW_TEAM"] = json.dumps(dict(P["team"], model=P["model"], effort=P["effort"]))
+    try:
+        result = subprocess.run([sys.executable, "-B", env["HOLO_TEAM_RUNNER"], "--usage", "end"],
+                                cwd=REPO, env=env, text=True, capture_output=True, check=True, timeout=20)
+        remaining = json.loads(result.stdout.splitlines()[-1])["remaining_pct"]
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError):
+        remaining = {}
+    latest = S["latest"] = {k: remaining.get(k) for k in P["team"]["providers"]}
+    S.pop("refreshing_balances", None)
+    S.setdefault("opening", latest)
+    guard = P.get("weekly_stop", 0.9)
+    paused = set(S.get("resting", []))
+    for provider, values in latest.items():
+        if values and "weekly" in values:
+            if (100 - values["weekly"]) / 100 >= guard:
+                paused.add(provider)
+            else:
+                paused.discard(provider)
+    S["resting"] = sorted(paused)
+    save()
+    if tool().program in paused and any(not t["result"] for t in S["todos"]):
+        halt("execution host reached the weekly limit", "Resume after the usage window resets.")
 
 
 class Claude:
-    program, go, history = "claude", "/holo:go {{ID}}", "claude --resume <id>"
+    program, prefix, history = "claude", "/holo:", "claude --resume <id>"
 
     @staticmethod
     def problem(program, repo):
@@ -262,8 +353,8 @@ class Claude:
         if kind == "system" and ev.get("subtype") == "init":
             s.update(begun=True, model=ev.get("model"))
             save()
-            if "holo:go" not in ev.get("slash_commands", []):
-                halt("new sessions in this repository do not have the holo plugin (`/holo:go`)",
+            if f"holo:{go_skill()}" not in ev.get("slash_commands", []):
+                halt(f"new sessions in this repository do not have the holo plugin (`/holo:{go_skill()}`)",
                      "Install or enable the plugin, then /flow resume.")
         elif kind == "rate_limit_event":
             info = ev.get("rate_limit_info") or {}
@@ -278,7 +369,7 @@ class Claude:
 
 
 class Codex:
-    program, go, history = "codex", "$go {{ID}}", "codex resume <id>"
+    program, prefix, history = "codex", "$", "codex resume <id>"
     began = looked = 0.0     # this turn, and the last look at the usage
 
     @staticmethod
@@ -405,10 +496,29 @@ def end(p):
             pass
 
 
+def check_team_host(cmd):
+    """Use the same subscription check as the peers before starting a paid session."""
+    import asyncio
+    from team_clients import custom_endpoint
+    from team_runtime import CODEX_AUTH, Unavailable, require_subscription
+
+    provider = tool().program
+    try:
+        if custom_endpoint(provider):
+            raise Unavailable("custom execution endpoint")
+        asyncio.run(require_subscription(provider, workspace=REPO))
+    except (OSError, Unavailable) as error:
+        halt(str(error), "Check the host subscription and resume.")
+    if provider == "codex":
+        cmd[1:1] = [*CODEX_AUTH, "-c", 'model_provider="openai"']
+
+
 def turn(t, name, prompt, schema):
     """One run of the tool to its exit; continues the session when it began before."""
     s, d = t["sessions"][name], folder(t)
     cmd = tool().command(t, name, s, schema)
+    if team_run():
+        check_team_host(cmd)
     which = f"session {s['sid']} goes on" if s.get("begun") else "a new session starts"
     log(f"{t['id']} {name}: {which}")
     with open(d / f"{name}.prompts.md", "a", encoding="utf-8") as f:
@@ -516,8 +626,8 @@ def drive(t, name, prompt, check, schema=None):
                 notify("needs_human", f"{t['id']}: sessions keep failing: {why}",
                        "Look at /flow status; the run keeps trying.")
                 s.update(begun=False, sid=None)
-                prompt += ("\n\n## Taking over\nAn earlier session on this todo broke off. Look at `git status`, `git log` "
-                           "and the newest change log first. Continue its log and its changes; no second log, throw nothing away.")
+                prompt += ("\n\n## Taking over\nAn earlier session on this todo broke off. Look at `git status`, `git log`, "
+                           "the newest change log and the test results it kept first. Continue its log and its changes; no second log, throw nothing away.")
             pause(min(60 * 2 ** (errors - 1), 1800))
         else:
             errors, s["nudges"] = 0, s["nudges"] + 1
@@ -557,7 +667,8 @@ def listed(todo_id):
 def go_check(t):
     def check(res):
         added = git("diff", "--name-only", "--diff-filter=A", f"{t['start']}..HEAD", "--", P["log_dir"]).splitlines()
-        logs = [p for p in added if "**Type**: GO" in read(p)]
+        # one with a close-out came with a merge, from a run in another directory
+        logs = [p for p in added if "**Type**: GO" in read(p) and section(read(p), "Close-out") is None]
         missing = [x for x in [tree_problem()] if x]
         if not logs:
             missing.append("no change log of type GO is committed")
@@ -588,7 +699,8 @@ def close_check(t):
 def fill(name, t, **more):
     text = (RUN / "prompts" / name).read_text(encoding="utf-8")
     limits = (RUN / "prompts/execute.md").read_text(encoding="utf-8").split("## Limits\n", 1)[1].strip()
-    values = {"GO": tool().go, "LIMITS": limits, "ID": t["id"], "BRANCH": P["branch"], "TODO": P["todo_file"],
+    values = {"GO": tool().prefix + go_skill() + " {{ID}}", "SKILL": go_skill(),
+              "LIMITS": limits, "ID": t["id"], "BRANCH": P["branch"], "TODO": P["todo_file"],
               "ARCHIVE": P["archive_file"], "TMP": S["tmp"],
               "ANSWERS": t["answers"] or "nothing beyond the entry",
               "RED_LINES": "\n".join(f"- {x}" for x in P["red_lines"]), **more}
@@ -597,21 +709,39 @@ def fill(name, t, **more):
     return text
 
 
+def retry_rule(t, name):
+    kept = folder(t) / f"{name}-tests"     # not in S["tmp"]: that is emptied after a hang, when the results are needed
+    kept.mkdir(exist_ok=True)
+    return RETRY.format(kept=kept)
+
+
 def execute_prompt(t):
-    check = "none approved" if not P.get("test_command") else \
-        f"`{P['test_command']}`, approved: run it on the final code, before the commit"
-    return fill("execute.md", t, CHECK=check)
+    tests = "none in this run; the tests of what you change are enough." if not P.get("test_command") else (
+        f"`{P['test_command']}`, for every change, a small one or docs only too. Run it once, where `/go` has its full tests: after the last review fix, "
+        f"before the commit. A full run that the entry asks for is this same one. {retry_rule(t, 'execute')} "
+        "What stays failed or without a result goes under `## Leftover issues` too.")
+    return fill("execute.md", t, TESTS=tests, TEAM=team_prompt("execute"))
+
+
+def team_prompt(phase):
+    if not team_run():
+        return ""
+    settings = team_settings()
+    if not settings["providers"]:
+        return "No eligible peers this step. Stay local, cover the work yourself and disclose the gap. No account probes."
+    return ((RUN / "prompts" / f"team-{phase}.md").read_text(encoding="utf-8").strip()
+            + "\nEffective peer limits and host settings: " + json.dumps(settings))
 
 
 def close_prompt(t):
     later = [x["id"] for x in S["todos"] if not x["result"] and x is not t]
     tests = "" if not P.get("test_command") else (
         f"**Tests**: when your fixes changed anything but `.md` files, run `{P['test_command']}` once, after the last fix "
-        "and before the commit. Repair what fails, without weakening a test, and run it again until it passes. Take back "
+        f"and before the commit. Repair what fails, without weakening a test. {retry_rule(t, 'close')} Take back "
         "a fix you cannot get to pass; its leftover becomes **user**. A failure your fixes did not cause is one more "
-        "leftover: decide on it as above. The result goes into `## Close-out` too.")
+        "leftover: decide on it as above. So is a test left without a result: **user**. The result goes into `## Close-out` too.")
     return fill("close.md", t, LOG=t["logs"][-1], FINAL=str(folder(t) / "execute.final.md"),
-                UPCOMING=", ".join(later) or "none, this is the last one", TESTS=tests)
+                UPCOMING=", ".join(later) or "none, this is the last one", TESTS=tests, TEAM=team_prompt("close"))
 
 
 def settle(t, result, reason, usable):
@@ -631,10 +761,11 @@ def run_todo(t):
         ok, logs = drive(t, "execute", execute_prompt(t), go_check(t))
         t["logs"] = logs
         if not ok:
-            return settle(t, "failed", "the /go session did not get through", False)
+            return settle(t, "failed", f"the /{go_skill()} session did not get through", False)
         t["stage"] = "close"
         save()
         check_stop()
+        refresh_balances()  # final messages may identify issues missing from the log
     ok, data = drive(t, "close", close_prompt(t), close_check(t), CLOSE_SCHEMA)
     if not ok:
         return settle(t, "failed", "the close-out session did not get through", False)
@@ -662,6 +793,10 @@ def next_todo():
 
 # ---------- report ----------
 
+def meaningful(text):
+    return text and (not team_run() or text.strip(" -.*\n").lower() != "none")
+
+
 def report():
     if S["finished"]:
         state = f"finished {S['finished']}"
@@ -673,11 +808,15 @@ def report():
     def cell(x):
         return str(x or "").replace("\n", " ").replace("|", "\\|")
 
+    weekly = ""
+    if show_host_usage():
+        weekly = f", weekly usage {S['usage']:.0%}" if "usage" in S else ", weekly usage not known yet"
     out = [f"# Flow report: {S['id']}", "", f"**State**: {state}", "",
            f"`{P['repo']}` on `{P['branch']}`, {tool().program}, {P['model']} / {P.get('effort') or 'default effort'}, "
-           f"started {S['created']}, "
-           + (f"weekly usage {S['usage']:.0%}" if "usage" in S else "weekly usage not known yet"), "",
+           f"started {S['created']}{weekly}", "",
            "| Todo | Result | In short | Commits | Change log |", "|---|---|---|---|---|"]
+    if team_run():
+        out[2:2] = ["/flow-team", "", *balance_lines()]
     for t in S["todos"]:
         commits = f"{t['start'][:7]}..{(t.get('end') or '')[:7]}" if t.get("start") else ""
         out.append(f"| {t['id']} | {t['result'] or t['stage']} | {cell(t.get('reason'))} | {commits} | {cell(', '.join(t['logs']))} |")
@@ -689,13 +828,13 @@ def report():
     for t in S["todos"]:
         items = (t.get("close") or {}).get("items", [])
         texts = [read(p) for p in t["logs"]]
-        mine = [x for x in (section(text, "For the user") for text in texts) if x]
+        mine = [x for x in (section(text, "For the user") for text in texts) if meaningful(x)]
         mine += [f"- {i['what']}: {i['detail']}" for i in items if i["outcome"] == "user"]
         if t["result"] in ("open", "failed", "skipped"):
             mine.insert(0, f"**{t['result'].capitalize()}**: {t['reason']}")
         if mine:
             needs += ["", f"### {t['id']}", "", "\n\n".join(mine)]
-        body = [x for x in (section(text, "Leftover issues") for text in texts) if x]
+        body = [x for x in (section(text, "Leftover issues") for text in texts) if meaningful(x)]
         if items:
             body.append("\n".join(["| What | Outcome | Detail |", "|---|---|---|",
                                    *(f"| {cell(i['what'])} | {i['outcome']} | {cell(i['detail'])} |" for i in items)]))
@@ -712,22 +851,40 @@ def report():
 
 # ---------- commands ----------
 
-def unit():
-    return f"holo-flow-{S['id']}.service"
+def unit(s=S):
+    return f"holo-flow-{s['id']}.service"
 
 
 def git_dir(path):
+    """The same for the main directory of a repository and all its worktrees."""
     return git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=path)
 
 
-def lock(gitdir):
-    """At most one run works on a repository. Returns the open lock file, None when another run holds it."""
-    f = open(ROOT / (re.sub(r"\W+", "-", gitdir).strip("-") + ".lock"), "w")
+def work_dir(path, check=True):
+    return git("rev-parse", "--show-toplevel", cwd=path, check=check)
+
+
+def lock_name(path):
+    """For the lock of a directory. The digest keeps `login-page` and `login/page` apart."""
+    return f"{path} {hashlib.sha1(path.encode()).hexdigest()[:8]}"
+
+
+def lock(name):
+    """At most one run works in a directory. Returns the open lock file, None when another run holds it."""
+    f = open(ROOT / (re.sub(r"\W+", "-", name).strip("-") + ".lock"), "w")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return f
     except BlockingIOError:
+        f.close()
         return None
+
+
+def locked(name):
+    f = lock(name)
+    if f:
+        f.close()
+    return f is None
 
 
 def find(program):
@@ -737,6 +894,66 @@ def find(program):
             return path
         time.sleep(2)
     return None
+
+
+def prepare_plan(p):
+    """Resolve defaults in the initiating session. Resume reads the saved plan verbatim."""
+    team = p.get("mode") == "team"
+    if not team and (p.get("model") and p.get("effort") and p.get("tool") or not TEAM_SOURCE.is_dir()):
+        return
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(TEAM_SOURCE / "scripts"))
+    try:
+        import holo_team as router
+    finally:
+        sys.path.pop(0)
+    model, effort = router.host_settings(argparse.Namespace(model=None, effort=None))
+    level = p.get("effort") or effort
+    if not p.get("model") and model:
+        target = p.get("tool")
+        if target and target != router.host_provider(model):
+            routes, _ = router.resolve(model, level, [target])
+            if not routes:
+                raise ValueError("no matching host model, specify the model and effort")
+            model, level = routes[0].model, routes[0].effort
+        p["model"] = model
+    if level:
+        p["effort"] = level
+    owner = router.host_provider(p.get("model"))
+    if not p.get("tool") and owner:
+        p["tool"] = owner
+    if not team:
+        return
+    if owner and owner != p.get("tool"):
+        raise ValueError("selected model and execution tool disagree")
+    if not p.get("model") or not p.get("effort") or not p.get("tool"):
+        raise ValueError("cannot determine the active tool, model and effort, supply missing settings")
+    opts = p.get("team", {})
+    if not isinstance(opts, dict) or set(opts) - {"providers", "project", "web", "balances", "allow_fable"}:
+        raise ValueError("invalid team options")
+    providers = opts.get("providers", list(router.PROVIDERS))
+    if (not isinstance(providers, list) or any(x not in router.PROVIDERS for x in providers)
+            or any(type(v) is not bool for k, v in opts.items() if k != "providers")):
+        raise ValueError("invalid provider or team limits")
+    limits = dict(providers=list(dict.fromkeys(providers)), project=opts.get("project", True),
+                  web=opts.get("web", True), balances=opts.get("balances", True),
+                  allow_fable=opts.get("allow_fable", False))
+    if router.custom_endpoint(p["tool"]):
+        raise ValueError("team execution needs a subscription host without a custom endpoint")
+    if router.uses_fable(p["model"]) and not limits["allow_fable"]:
+        raise ValueError("the Fable execution host requires explicit approval for possible credits")
+    # A new worktree does not carry the ignored exclusions of its source.
+    for root in dict.fromkeys([Path.cwd(), Path(p["repo"])]):
+        if not limits["providers"]:
+            break
+        args = argparse.Namespace(only=limits["providers"], brief_only=not limits["project"], no_web=not limits["web"])
+        limits.update(router.scope_for(args, root))
+    routes, warnings = router.resolve(p["model"], level, limits["providers"], allow_fable=limits["allow_fable"])
+    for warning in warnings:
+        print(f"team: {warning}", flush=True)
+    # A service may lack the initiating session's endpoint overrides.
+    limits["providers"] = [r.provider for r in routes if not router.custom_endpoint(r.provider)]
+    p["team"] = limits
 
 
 def plan_errors(p, background):
@@ -749,6 +966,9 @@ def plan_errors(p, background):
         bad.append(f"{p['repo']} is not on branch {p['branch']}")
     if git("status", "--porcelain", cwd=p["repo"]):
         bad.append("the working tree has uncommitted changes")
+    if subprocess.run(["git", "check-ignore", "-q", f"{p['log_dir']}/log.md"], cwd=p["repo"]).returncode == 0:
+        bad.append(f"git ignores {p['log_dir']}: no session could commit its log, and every todo would count as failed")
+    bad += taken(p["repo"], [t["id"] for t in p["todos"]])
     for t in p["todos"]:
         if f"### [{t['id']}]" not in text:
             bad.append(f"{p['todo_file']} has no entry {t['id']}")
@@ -757,6 +977,11 @@ def plan_errors(p, background):
         bad += [f"{t['id']} needs {n}, which does not come before it" for n in t.get("needs", []) if n not in seen]
         seen.append(t["id"])
     name = p.get("tool") or "claude"
+    if p.get("mode", "plain") not in ("plain", "team"):
+        bad.append("mode must be plain or team")
+    if (p.get("mode") == "team" and name == "codex"
+            and not (Path(p["repo"]) / ".agents/skills/go-team/SKILL.md").is_file()):
+        bad.append("Codex needs the go-team mirror in the work directory")
     if name not in TOOLS:
         bad.append(f"`tool` is {name!r}, known are: {', '.join(TOOLS)}")
     elif not bad:
@@ -771,23 +996,36 @@ def plan_errors(p, background):
 def start(args):
     plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
     if plan.get("repo"):
-        plan["repo"] = git("rev-parse", "--show-toplevel", cwd=plan["repo"])
+        plan["repo"] = work_dir(plan["repo"])
+        try:
+            prepare_plan(plan)
+        except (ImportError, ValueError) as e:
+            sys.exit(f"not started: {e}")
     ROOT.mkdir(parents=True, exist_ok=True)
     bad = plan_errors(plan, not args.foreground)
-    if not bad and not lock(git_dir(plan["repo"])):
-        bad = ["another run is working on this repository"]
+    if not bad and locked(lock_name(plan["repo"])):
+        bad = ["another run is working in this directory"]
     if bad:
         sys.exit("not started:\n- " + "\n- ".join(bad))
+    for _, p, s in newest(plan["repo"]):     # this one takes the place of a run that broke off: no reboot may bring that back
+        if s["background"] and not s["finished"] and (p["repo"] == plan["repo"] or any(t["id"] in left(s) for t in plan["todos"])):
+            systemctl("disable", unit(s))
     plan.setdefault("red_lines", [])
-    run_id = re.sub(r"[^A-Za-z0-9]+", "-", Path(plan["repo"]).name).strip("-") + dt.datetime.now().strftime("-%Y%m%d-%H%M%S")
+    project = re.sub(r"[^A-Za-z0-9]+", "-", Path(plan["repo"]).name).strip("-") or "project"
+    run_id = project + dt.datetime.now().strftime("-%Y%m%d-%H%M%S")
     run_dir = ROOT / run_id
     run_dir.mkdir()
     shutil.copy(__file__, run_dir / "holo_flow.py")
     shutil.copy(HERE.parents[1] / "notify-setup/scripts/holo_notify.py", run_dir)
     shutil.copytree(HERE.parent / "prompts", run_dir / "prompts")
+    if plan.get("mode") == "team":
+        for part in ("scripts", "prompts"):
+            shutil.copytree(TEAM_SOURCE / part, run_dir / "plan-team" / part,
+                            ignore=shutil.ignore_patterns("__pycache__"))
     write(run_dir / "plan.json", json.dumps(plan, ensure_ascii=False, indent=1))
     write(run_dir / "state.json", json.dumps({
         "id": run_id, "created": now(), "background": not args.foreground, "git_dir": git_dir(plan["repo"]),
+        "lock": lock_name(plan["repo"]),
         "program": find(TOOLS[plan.get("tool") or "claude"].program), "path": os.environ["PATH"],
         "env": {k: os.environ[k] for k in HOMES if os.environ.get(k)}, "tmp": f"/tmp/hf-{uuid.uuid4().hex[:6]}",
         "finished": None, "stopped": None,
@@ -823,6 +1061,7 @@ WantedBy=default.target
 def launch():
     """Start the unit, wait for the first sign of work and print the evidence."""
     old, until = S.get("pid"), time.time() + 60
+    resumed = "opening" in S
     r = systemctl("enable", "--now", unit())
     if r.returncode:
         sys.exit(f"systemd did not start the run: {r.stderr.strip()}")
@@ -830,7 +1069,8 @@ def launch():
         time.sleep(2)
         use(RUN)
         begun = any(s.get("begun") for t in S["todos"] for s in t["sessions"].values())
-        if S.get("pid") != old and (begun or S["stopped"] or S["finished"]):
+        ready = begun and not S.get("refreshing_balances")
+        if S.get("pid") != old and (ready or S["stopped"] or S["finished"]):
             break
     time.sleep(3)    # a wrong model shows a moment after the session began
     use(RUN)
@@ -843,36 +1083,71 @@ def launch():
           f"survives: closing this session: yes; logout and reboot: {'yes' if linger == 'yes' else 'no, `loginctl enable-linger` changes that'}")
     for t in [t for t in S["todos"] if t["sessions"]][-1:]:
         step, s = list(t["sessions"].items())[-1]
-        works = f"{tool().program}, model {s['model']}, the skill `go` is there" if s.get("begun") else "no answer yet"
+        works = f"{tool().program}, model {s['model']}, the skill `{go_skill()}` is there" if s.get("begun") else "no answer yet"
         print(f"session:  {t['id']} {step}, {s.get('sid')}, {works}")
     if S["stopped"]:
         print(f"stopped:  {S['stopped']}")
+    keys = ("opening", "latest")
+    if resumed:
+        keys = ("latest",) if S.get("pid") != old and not S.get("refreshing_balances") else ()
+    elif not S["finished"] and S.get("latest") == S.get("opening"):
+        keys = ("opening",)
+    for line in balance_lines(keys):
+        print(line)
     print(f"activity: {S.get('activity')}\nreport:   {RUN / 'REPORT.md'}")
+
+
+def completed_result(latest):
+    count = {r: sum(t["result"] == r for t in S["todos"]) for r in ("archived", "open", "failed", "skipped")}
+    summary = ", ".join(f"{n} {r}" for r, n in count.items() if n)
+    path = str(RUN / "REPORT.md")
+    if latest:
+        summary += f". {latest}"
+        # Keep the reading and the end of a long path within the notifier's one-line limit.
+        room = 500 - len(summary + ". Report: ")
+        if len(path) > room:
+            path = "…" + path[1 - room:]
+    return f"{summary}. Report: {path}"
 
 
 def run(run_dir):
     use(run_dir)
-    held = lock(S["git_dir"])
+    held = lock(S["lock"])
     if not held:
-        sys.exit("another run is working on this repository")
+        sys.exit("another run is working in this directory")
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit(0))
     load_mail_settings()
+    if team_run():
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(RUN / "plan-team/scripts"))
+        os.environ.update(S["env"], PATH=S["path"])
     S.update(pid=os.getpid(), stopped=None)
+    resumed = "opening" in S
+    if resumed and S["background"]:
+        # Keep the last reading in case of another stop. Launch waits for this runner's reading.
+        S["refreshing_balances"] = True
     Path(S["tmp"]).mkdir(mode=0o700, exist_ok=True)   # a reboot empties /tmp
     print(f"run: {S['id']}\nreport: {RUN / 'REPORT.md'}", flush=True)
     try:
         log(f"runner starts, pid {os.getpid()}, {P['branch']} at {head()[:7]}")
+        check_stop()
+        refresh_balances()
+        if line := balance_line("latest" if resumed else "opening"):
+            print(line, flush=True)
         while True:
             check_stop()
             t = next_todo()
             if not t:
                 break
             run_todo(t)
+            refresh_balances()
         S["finished"] = now()
-        count = {r: sum(t["result"] == r for t in S["todos"]) for r in ("archived", "open", "failed", "skipped")}
         log("all todos are through")
-        notify("completed", ", ".join(f"{n} {r}" for r, n in count.items() if n) + f". Report: {RUN / 'REPORT.md'}")
+        latest = balance_line("latest")
+        if latest and not S["background"]:
+            print(latest, flush=True)
+        notify("completed", completed_result(latest))
         shutil.rmtree(S["tmp"], ignore_errors=True)
         if S["background"]:
             systemctl("disable", unit())
@@ -886,50 +1161,133 @@ def run(run_dir):
         log("runner ends", activity=False)
 
 
-def newest():
-    here = git_dir(os.getcwd())
-    runs = [d for d in ROOT.glob("*/") if (d / "state.json").exists()
-            and json.loads((d / "state.json").read_text(encoding="utf-8"))["git_dir"] == here]
+def newest(path):
+    """The newest run of every directory of a repository, main directory and worktrees: (run directory, plan, state).
+    It has taken the place of the older ones."""
+    here, last = git_dir(path), {}
+    for d in sorted(ROOT.glob("*/"), key=lambda d: d.name[-15:]):
+        if (d / "state.json").exists():
+            s = json.loads((d / "state.json").read_text(encoding="utf-8"))
+            if s["git_dir"] == here:
+                p = json.loads((d / "plan.json").read_text(encoding="utf-8"))
+                last[p["repo"]] = d, p, s
+    return list(last.values())
+
+
+def alive(s=S):
+    if s["background"]:
+        return systemctl("is-active", unit(s)).stdout.strip() in ("active", "activating")
+    return locked(s.get("lock") or s["git_dir"])     # a run without `lock`, from an earlier version, locks the repository
+
+
+def left(s):
+    """The todos a run still has to do."""
+    return [t["id"] for t in s["todos"] if not t["result"]]
+
+
+def taken(repo, todos, me=None):
+    """What another working run has already: this directory, or a todo it has not given up."""
+    bad = []
+    for _, p, s in newest(repo):
+        if s["id"] == me or s["finished"] or not alive(s):
+            continue
+        same = [t["id"] for t in s["todos"] if t["id"] in todos and t["result"] not in ("failed", "skipped")]
+        if p["repo"] == repo:
+            bad.append(f"the run {s['id']} is working in this directory")
+        elif same:
+            bad.append(f"the run {s['id']} in {p['repo']} already has {', '.join(same)}")
+    return bad
+
+
+def unmerged(s):
+    """Whether the work of a finished run stands on some branch, but not on the one of this directory."""
+    cwd, end = os.getcwd(), s["todos"][-1].get("end") or ""
+    on = git("branch", "--format=%(refname:short)", "--contains", end, cwd=cwd, check=False).splitlines()
+    return bool(on) and git("branch", "--show-current", cwd=cwd) not in on
+
+
+def current():
+    """The runs that matter now, the one of this directory first: the newest of every directory, except a finished one that
+    was over before the newest of all began and is merged here, and one that cannot go on because its directory is gone.
+    A worktree always shows its own."""
+    runs, here = newest(os.getcwd()), work_dir(os.getcwd(), check=False)
     if not runs:
         sys.exit("no run of this repository yet")
-    use(max(runs, key=lambda d: d.name[-15:]))
+    began = max(s["created"] for _, _, s in runs)
+
+    def matters(p, s):
+        if s["created"] == began or p["repo"] == here and (Path(here) / ".git").is_file():
+            return True
+        if s["finished"]:
+            return s["finished"] > began or unmerged(s)
+        return Path(p["repo"]).is_dir() or alive(s)
+
+    return sorted((r for r in runs if matters(*r[1:])), key=lambda r: (r[1]["repo"] == here, r[2]["created"]), reverse=True)
 
 
-def alive():
-    if S["background"]:
-        return systemctl("is-active", unit()).stdout.strip() in ("active", "activating")
-    return lock(S["git_dir"]) is None
+def pick(name, fits):
+    """Turn to the run a command is for: the one it names, else the only one it fits. It never guesses between several:
+    who started a run in a worktree usually sits in the main directory, so the directory does not tell which one is meant."""
+    runs, here = current(), work_dir(os.getcwd(), check=False)
+    found = [(d, p, s) for d, p, s in runs if (s["id"] == name if name else fits(d, s))]
+
+    def line(d, p, s):
+        how = ("finished" if s["finished"] else "stopped" if s["stopped"] else "broken off" if not alive(s)
+               else "stopping" if (d / "STOP").exists() else "working")
+        return (f"- {s['id']}: {p['repo']}{' (this directory)' if p['repo'] == here else ''} on {p['branch']}, {how}; "
+                f"last: {s.get('activity', 'nothing yet')}")
+
+    if len(found) > 1 or name and not found:
+        why = f"{len(found)} runs fit, name one" if found else f"no current run is called {name}"
+        sys.exit("\n".join([f"nothing was done: {why}", *(line(*r) for r in found or runs)]))
+    meant = (found or runs)[0]
+    others = [line(d, p, s) for d, p, s in runs if s is not meant[2] and fits(d, s)]
+    if others:
+        print("\n".join(["not touched, tell the user:", *others]), flush=True)     # `resume` can replace this process
+    use(meant[0])
 
 
 def status(args):
-    newest()
-    print(report().split("\n## What needs you")[0])
-    if not S["finished"] and not S["stopped"] and not alive():
-        print(f"**The runner is not working.** `/flow resume` goes on; log: {RUN / 'runner.log'}\n")
-    print(f"Report: {RUN / 'REPORT.md'}")
+    for n, (d, _, _) in enumerate(current()):
+        use(d)
+        print("\n" * bool(n) + report().split("\n## What needs you")[0])
+        if not S["finished"] and not S["stopped"] and not alive():
+            print(f"**The runner is not working.** `/flow resume` goes on; log: {RUN / 'runner.log'}\n")
+        print(f"Report: {RUN / 'REPORT.md'}")
 
 
 def stop(args):
-    newest()
+    pick(args.run, lambda d, s: not s["finished"] and alive(s))
     if S["finished"] or not alive():
         sys.exit(f"the run {S['id']} is not running")
     write(RUN / "STOP", "stopped by the user")
     if not args.now:
-        return print(f"stops after the current step ({S.get('activity')}); `stop --now` interrupts it")
+        return print(f"the run {S['id']} stops after the current step ({S.get('activity')}); `stop --now` interrupts it")
     if S["background"]:
         systemctl("stop", unit())
     else:
         os.kill(S["pid"], signal.SIGTERM)
-    print("stopped at once; uncommitted work stays in the tree and `resume` goes on in the same session")
+    print(f"the run {S['id']} stopped at once; uncommitted work stays in the tree and `resume` goes on in the same session")
 
 
 def resume(args):
-    newest()
+    pick(args.run, lambda d, s: not s["finished"] and ((d / "STOP").exists() or not alive(s)))
     if S["finished"]:
         sys.exit(f"the run {S['id']} is finished")
+    if not Path(P["repo"]).is_dir():
+        sys.exit(f"the run {S['id']} cannot go on: {P['repo']} is gone")
+    if not alive():
+        bad = taken(P["repo"], left(S), S["id"])
+        for _, p, s in newest(P["repo"]) if not args.run else []:     # the user may have given this one up for a later one
+            done = [t["id"] for t in s["todos"] if t["id"] in left(S) and t["result"] == "archived"]
+            if done and s["created"] > S["created"]:
+                bad.append(f"the run {s['id']} has done {', '.join(done)} since, on {p['branch']}; "
+                           f"`resume {S['id']}` goes on all the same")
+        if bad:
+            sys.exit("not resumed:\n- " + "\n- ".join(bad))
     (RUN / "STOP").unlink(missing_ok=True)
     if alive():
-        return print("the run is still working and goes on")
+        return print(f"the run {S['id']} is still working and goes on")
     if not S["background"]:   # in the run's own copy too: a plugin update must not change it
         os.execv(sys.executable, [sys.executable, "-u", str(RUN / "holo_flow.py"), "run", str(RUN)])
     launch()
@@ -944,8 +1302,10 @@ def main():
         if name == "start":
             p.add_argument("plan")
             p.add_argument("--foreground", action="store_true")
-        elif name == "stop":
-            p.add_argument("--now", action="store_true")
+        elif name in ("stop", "resume"):
+            p.add_argument("run", nargs="?", help="its name; not needed while only one run can be meant")
+            if name == "stop":
+                p.add_argument("--now", action="store_true")
         elif name == "run":
             p.add_argument("run_dir")
     args = a.parse_args()

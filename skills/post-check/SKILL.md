@@ -158,9 +158,10 @@ Append this summary to the **intent baseline log file** — counts only; the fin
 
 Write the one `Status` token the three rule lines select (the rule lines themselves are not written). A POST claim that the diff or a re-run contradicts is a track 1 gap. `{timestamp}` uses the format and timezone of the log's `Started` line. For validations, K counts the ones that hold (re-run or claimed with evidence) out of L.
 
-Then **commit this log file immediately** — left dirty, it would surface in the next `/go`'s work-location question:
+Then **commit this log file**, or it would surface in the next `/go`'s work-location question:
 
-- on the current branch; `git add` only this log file, nothing else that happens to be dirty;
+- the change itself is uncommitted (both belong in one commit), git ignores the log, no branch is checked out, or a merge or cherry-pick is under way → leave it uncommitted and say so;
+- on the current branch, this file only: first `git add <log> && git diff --cached --name-only`, in a call of its own. Nothing else listed → `git commit -m '<message>'`; also a file another session staged → `git commit -m '<message>' -- <log>` keeps it out;
 - message: `log({slug}): /post-check review writeback REVIEWED-PASS|PARTIAL|FAIL`;
 - no push, no branch switch.
 

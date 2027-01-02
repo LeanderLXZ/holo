@@ -151,14 +151,19 @@ summary total N → N'.
 
 > **Language**: the ask (question + option labels) and the closing line are user-facing → `conversation_language`; the commit message is disk-bound → `content_language`. `✓`, `git`, `docs(todo)`, file paths and the short SHA stay English.
 
+No branch is checked out (`git branch --show-current` is empty), a merge or cherry-pick is
+under way (`git status` says so), or git ignores the file
+(`git check-ignore -q docs/todo_list.md`) → say so instead of asking, and end.
+
 **<ask tool>** — "Commit `docs/todo_list.md` now?"
 
 1. **Commit now** — stage and commit just `docs/todo_list.md`
 2. **Don't commit** — leave it in the working tree
 
-**Commit now** → `git add docs/todo_list.md` — this one path only; never `git add -A`, never
-sweep unrelated working-tree changes. Then a plain `git commit` with a one-line
-conventional-commit message in `content_language`: `docs(todo): add T-XXX <title>` (CREATE) /
+**Commit now** → this one path only, never `git add -A`. First
+`git add docs/todo_list.md && git diff --cached --name-only`, in a call of its own. Nothing else
+listed → `git commit -m '<message>'`; also a file another session staged →
+`git commit -m '<message>' -- docs/todo_list.md` keeps it out. One-line conventional-commit message in `content_language`, without a `'`: `docs(todo): add T-XXX <title>` (CREATE) /
 `docs(todo): update T-XXX` (same-segment) / `docs(todo): move T-XXX to <segment>`
 (cross-segment). No `--amend`, no `--no-verify`, no `--force`, **no push**, and **no `/commit`
 invocation** — this is a raw `git add` + `git commit`, not a delegation. Print

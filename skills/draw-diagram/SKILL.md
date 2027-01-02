@@ -110,7 +110,7 @@ One **<ask tool>** question — the second and last standard ask. Geometry is al
 
 ### Step 6 — Filter outputs + report
 
-Delete every leftover `-v1-` file and every final file the chosen format does not list as kept below (e.g. the extracted `.svg` when the format is `png` or `html`, a review `.png` when it is `svg`). The final `.html` source is kept whatever the format: it is what gets re-edited, and the extracted `.svg` is awkward to hand-edit (CDATA-wrapped CSS + injected background rect).
+Delete this diagram's leftover drafts (`flowchart-v1-<slug>.*`; another diagram's may still be in work) and every final file of it the chosen format does not list as kept below (e.g. the extracted `.svg` when the format is `png` or `html`, a review `.png` when it is `svg`). The final `.html` source is kept whatever the format: it is what gets re-edited, and the extracted `.svg` is awkward to hand-edit (CDATA-wrapped CSS + injected background rect).
 
 | Format | Kept in `./tmp_diagram/` |
 |---|---|

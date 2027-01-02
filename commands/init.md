@@ -28,7 +28,7 @@ No arguments and no mode flag: an empty directory, existing code and a previousl
 | Step 6.5 | email notification offer (opt-in, default No) | 1, always; on `Yes` the `/notify-setup` asks | `.holo.local.json` on `Yes`, written by that skill's script |
 | Step 7 | verification 7.1–7.4 + summary print 7.5 | — | — |
 | Step 7.5 | decisions migration offer — only when `migration_pending` | 1 | via `/compress-ai-context` |
-| Step 8 | commit offer — only when `git status --short` is non-empty | 1 | via `/commit` |
+| Step 8 | commit offer — only when this run changed files | 1 | via `/commit` |
 
 ## Progress
 
@@ -61,7 +61,7 @@ Purpose: a clear picture of what the target directory looks like, as the basis f
 
 - `pwd` to confirm the absolute path of the current working directory
 - `ls -la` to view the top-level file / directory listing
-- `test -d .git && git status --short` to check whether it is a git repo + working-tree state. Dirty → print a warning and do not stop (init commits nothing itself), but advise the user to stash / commit existing changes first: otherwise an opted-in Step 8 commit would hand those pre-existing changes to `/commit` too.
+- `git status --short` to check whether it is a git repo (an error means: none) + working-tree state. Dirty → note which files, print a warning and do not stop (init commits nothing itself), but advise the user to commit or stash (`git stash -u`) existing changes first: where init changes the same file, a Step 8 commit would contain both.
 
 **1.2 Repo content probing** (pre-fills the Round 1 questions)
 
@@ -127,7 +127,7 @@ Re-init detected: <yes / no>
 Use **<ask tool>** to ask 4 questions at once. Values probed in Step 1.2 are the `Recommended` options; the user can pick `Other` to type their own:
 
 1. Project name (for `<project-name>` in CLAUDE.md / AGENTS.md / README.md)
-2. **Project primary goal** — one or two sentences naming the project's primary goal (what it is / what problem it solves). Step 5.2 writes this one answer to three sinks.
+2. **Project primary goal** — one or two sentences naming the project's primary goal (what it is / what problem it solves). Step 5.2 writes this one answer to three sinks. A README the project already has is not changed: when there is one, say so in the question.
 3. Main branch name (for `ai_context/skills_config.md` §Main branch policy; default `main`)
 4. Timezone command template (for `ai_context/skills_config.md` §Timezone). `Recommended` = the value the template ships, `TZ='UTC' date '+%Y-%m-%d_%H%M%S'`; name the local zone probed in Step 1.2 in the question so the user can substitute it through `Other`.
 
@@ -159,7 +159,7 @@ content_language = <content_language>                   # from Step 0 answer
 other_agents = <other_agents>                           # from Step 1.4 answer (yes / no); No → AGENTS.md + mirror excluded
 ```
 
-It returns the structure defined in `Reconcile.Step 6` there. Init uses `write_counts` (`new_copied` P · `merged` M · `overwritten` N · `kept` K · `failed` Z · `deterministic_fixed` Q), `snapshot_dir`, `remaining_drift` and `translation_log` in the 7.5 summary print, and `migration_pending` in `## Step 7.5`. A Reconcile error arrives with its cause — surface it and stop.
+It returns the structure defined in `Reconcile.Step 6` there. Init uses `write_counts` (`new_copied` P · `merged` M · `overwritten` N · `kept` K · `failed` Z · `deterministic_fixed` Q), `fix_counts`, `snapshot_dirs`, `remaining_drift` and `translation_log` in the 7.5 summary print, and `migration_pending` in `## Step 7.5`. A Reconcile error arrives with its cause — surface it and stop.
 
 Init does not branch on the project's state; Reconcile's sub-steps cover both. On a fresh directory nearly every file is `NEW` and Reconcile.Step 3 does the bulk of the work. On a re-init the files are `EXISTING`, so the Reconcile.Step 2b translation offer and the Reconcile.Step 5a smart-merge ask can fire exactly as in `/holo:update` — no existing file is overwritten without that ask and its snapshot.
 
@@ -172,43 +172,18 @@ Purpose: replace the `<...>` REQUIRED placeholders in the landed templates with 
 **5.1 Grep pending placeholders**
 
 ```bash
-python3 <<'PYEOF'
-import re, os, glob
-files = ['CLAUDE.md', 'AGENTS.md', 'README.md']
-for d in ('ai_context', 'docs'):
-    if os.path.isdir(d):
-        files += sorted(glob.glob(f'{d}/**/*.md', recursive=True))
-for f in files:
-    if not os.path.isfile(f): continue
-    in_fence = False
-    in_comment = False
-    for i, raw in enumerate(open(f), 1):
-        line = raw.rstrip('\n')
-        if line.lstrip().startswith('```'):
-            in_fence = not in_fence; continue
-        if in_fence: continue
-        if line.lstrip().startswith('|'): continue       # markdown table row
-        if '<!--' in line: in_comment = True
-        if in_comment:
-            if '-->' in line: in_comment = False
-            continue
-        cleaned = re.sub(r'`[^`]*`', '', line)           # strip inline code spans
-        if re.search(r'<[^>]+>', cleaned):
-            print(f'{f}:{i}:{line}')
-PYEOF
+grep -nE '^(# <project-name>|<(one or two sentences|bulleted list|一到两句话|项目符号列表))' CLAUDE.md AGENTS.md README.md ai_context/project_background.md ai_context/architecture.md 2>/dev/null
 ```
 
-> **Note**: Python rather than `awk` — the Claude Code slash-command rendering layer treats `$0` / `$1` etc. as argument placeholders and strips them, so `$0` (current line) in an awk script becomes empty. Python does not have this gotcha.
-
-Each `<...>` the script prints is a real pending placeholder. It already excludes: (a) format examples inside code fences, (b) markdown table row examples, (c) HTML comments (MAINTENANCE section), (d) doc-reference patterns using `<name>` inside inline code spans. Absent files (`AGENTS.md` when `<other_agents>` = No) are skipped.
+These are the beginnings of every REQUIRED placeholder the `en` and `zh` templates ship; any other `<...>` in these files is ordinary text. Leave out `AGENTS.md` when `<other_agents>` = No. For another content language add the beginnings as Reconcile.Step 2a translated them.
 
 **5.2 Round-1 substitution (project basics + language axes)**
 
-Use `Edit` to write the recorded values into the landed files. When `<other_agents>` = No, skip every `AGENTS.md` write below — the file was not landed.
+Use `Edit` to write the recorded values into the landed files. When `<other_agents>` = No, skip every `AGENTS.md` write below — the file was not landed. A `README.md` that holds none of the template's placeholders (5.1) was there before this run: change nothing in it, title included.
 
-- `<project-name>` → `<project_name>` in `CLAUDE.md` H1 + `AGENTS.md` H1 + `README.md` H1 (occurrences).
+- `<project-name>` → `<project_name>` in `CLAUDE.md` H1 + `AGENTS.md` H1 + `README.md` H1.
 - `<project_goal>` → **three sinks**:
-  1. `README.md` first-paragraph one-line description.
+  1. `README.md`: the description placeholder.
   2. `.claude-plugin/plugin.json` `description` field — only when a plugin manifest exists in the project (most consumer projects have none; skip silently when absent).
   3. `ai_context/project_background.md §Goal` section body.
 - `<main_branch>` → `ai_context/skills_config.md §Main branch policy` `Main branch:` bullet.
@@ -239,7 +214,7 @@ For each entry in `<dir_classifications>`, use `Edit` to append to the matching 
 
 Deterministic fills from the Step 1.2 probe — no ask, no discretion.
 
-- **Top-Level Structure of `architecture.md`**: expand the Step 1.2 top-level directory inventory into `- \`<dir>/\` — <inferred one-line description>` bullets; where no description can be inferred, leave it blank for the user rather than leaving a `<...>` token (7.1(a) gates on zero residue). This seed is the baseline whatever Step 6 Q1 picks: `Auto-scan` / `Manual input` fill the other sections on top of it; `Skip for now` leaves it as the section's content while the other sections keep their `_(none yet — ...)_` markers.
+- **Top-Level Structure of `architecture.md`**: expand the Step 1.2 top-level directory inventory, plus `ai_context/`, `docs/` and `logs/` as just landed, into `- \`<dir>/\` — <inferred one-line description>` bullets; where no description can be inferred, leave it blank for the user rather than leaving a `<...>` token (7.1(a) gates on zero residue). This seed is the baseline whatever Step 6 Q1 picks: `Auto-scan` / `Manual input` fill the other sections on top of it; `Skip for now` leaves it as the section's content while the other sections keep their `_(none yet — ...)_` markers.
 - **Default priority of `instructions.md §Read Scope`**: add existing `docs/` / top-level `README.md` (if any) as bullets under the "Project-specific default-priority paths" user-territory list. When nothing is inferrable, keep the list's template `_(none yet — ...)_` marker — do not replace it with an empty list.
 
 ## Step 6: Doc bootstrap questions (Round 3)
@@ -285,7 +260,7 @@ That skill's refusal path (config path not git-ignored) ends the skill, not the 
 
 Three categories; only (a) gates completion:
 
-(a) Re-run the Step 5.1 grep and list any remaining `<...>` — **the count must be 0**. REQUIRED `<...>` blocks are filled by Step 0 + Step 2 + Step 5.4 + the Step 6 `Auto-scan` / `Manual input` paths; PROGRESSIVE sections never had `<...>` (they ship with `_(none yet — ...)_` markers). If > 0 → error and stop: a Step 2 / Step 5.4 / Step 6 write missed its target file — a bug, not user discretion.
+(a) Re-run the Step 5.1 grep — **it must print nothing**. REQUIRED `<...>` blocks are filled by Step 0 + Step 2 + Step 5.4 + the Step 6 `Auto-scan` / `Manual input` paths; PROGRESSIVE sections never had `<...>` (they ship with `_(none yet — ...)_` markers). Any line → error and stop: a Step 2 / Step 5.4 / Step 6 write missed its target file — a bug, not user discretion.
 
 (b) PROGRESSIVE marker inventory — `grep -rn '_(none yet — delete this marker once content is added)_' CLAUDE.md AGENTS.md ai_context/ docs/ 2>/dev/null` lists every PROGRESSIVE section still empty. Informational only: these are intentional empties and do not gate completion. Print them as one block so the user sees the remaining onboarding surface.
 
@@ -315,7 +290,8 @@ Templates landed (via Reconcile core):
   - kept (no merge):     <K>     # re-init path only
   - failed-after-retry:  <Z>     # surface staging output if > 0
 Deterministic --fix counts (mirror generation + section/field appends + gitignore sync + lang-bullet sync etc.): <Q>
-Snapshot:                 <snapshot_dir or "(none — fresh init or no smart-merge writes)">
+Snapshots:                <one line per path in `snapshot_dirs`, or "(none)">
+Own skills replaced:      <names in `fix_counts.own_replaced`; the user's files: `fix_counts.snapshot_dir`. Omit the row when empty>
 Translation log:          <count> work items processed during Reconcile.Step 2
 Remaining drift:          <count; then one line per `remaining_drift` entry: category + detail. Omit the row when empty>
 Email notification:       <notify_state from Step 6.5>
@@ -345,11 +321,11 @@ Same contract and rationale as `/holo:update` Step 3.5 (an explicit user gate is
 
 After Step 7's wrap-up (and Step 7.5's chain, when it ran), offer to land the skeleton this run produced. `/holo:init` itself never runs `git add` / `git commit`.
 
-**Guard**: run `git status --short`. Empty (e.g. a re-init that landed no changes) → nothing to commit: print `Step 8 skipped (reason: no changes to commit)` and end. Non-empty → ask.
+**Guard**: this run landed no file, Step 7.5 included (e.g. a re-init without changes), or `git status --short` is empty → print `Step 8 skipped (reason: no changes to commit)` and end. Otherwise ask, and name this run's files.
 
 Use **<ask tool>** to ask one question — `/holo:init` has generated the project skeleton; commit it now?
 
-1. **Commit now (Recommended)** — chain into the `/commit` skill: the commit goes through its change-validity and tracking-state safety net (do-not-commit paths, large files, logical splitting) and its own prompts. The user's pick is the gate — hand off directly, do not re-confirm.
+1. **Commit now (Recommended)** — chain into the `/commit` skill for this run's files only, not for what was changed before (Step 1.1). The commit goes through its change-validity and tracking-state safety net (do-not-commit paths, large files, logical splitting) and its own prompts. The user's pick is the gate — hand off directly, do not re-confirm.
 2. **Later, manually** — no commit this run; print one line reminding the user they can run `/commit` later (committing the skeleton before filling PROGRESSIVE sections keeps a cleaner history).
 
 ## Constraints

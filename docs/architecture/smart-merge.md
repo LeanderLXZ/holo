@@ -536,9 +536,8 @@ writes to:
 `ai_context/skills_config.md ## File snapshots` (default
 `<consumer_root>/logs/file_snapshots/`; see
 `docs/architecture/drift-detection.md` §File snapshot path resolution
-for the full contract). The default `logs/` path is gitignored on
-consumers; snapshots stay local. The slug identifies this round's run
-for later inspection.
+for the full contract, and for what git sees of a snapshot). The slug
+identifies this round's run for later inspection.
 
 ## Edge cases
 

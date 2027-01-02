@@ -22,14 +22,14 @@ Rules that hold for the whole run:
 | Step 1 | pre-check: plugin info · init gate · dirty-tree warning · cross-agent surface | 1.4, always | `mkdir -p .agents/skills/` on `Yes` |
 | Step 2 | invoke Reconcile core (`mode="update"`) | Reconcile's own, below | Reconcile's own, below |
 | Reconcile.Step 1 | template inventory, path-only | — | — |
-| Reconcile.Step 2 | language alignment: 2a template side · 2b consumer side · one parallel translation batch | 2b, once, only on mismatch | tmp-translated templates; in-place translation (clean tree only) |
+| Reconcile.Step 2 | language alignment: 2a template side · 2b consumer side · one parallel translation batch | 2b, once, only on mismatch | tmp-translated templates; in-place translation (clean tree, after a snapshot) |
 | Reconcile.Step 3 | copy `NEW` template files | — | new files |
 | Reconcile.Step 4 | drift detection (`--json`) → three buckets | — | — |
 | Reconcile.Step 5 | dispatch in the order 5b `--fix` → 5a smart-merge → 5c display-only | one batched call (Q-conflict + Q-fixable); 5a Layer 2 / Layer 3 / failure asks | `--fix` writes; snapshot, then merge or overwrite |
 | Reconcile.Step 6 | return the structure to the caller | — | — |
 | Step 3 | final print (or the in-sync line, then end) | — | — |
 | Step 3.5 | decisions migration offer — only when `migration_pending` | 1 | via `/compress-ai-context` |
-| Step 4 | commit offer — only when `git status --short` is non-empty | 1 | via `/commit` |
+| Step 4 | commit offer — only when this run changed files | 1 | via `/commit` |
 
 ## Progress
 
@@ -63,7 +63,7 @@ Initialized = any of these exists: `CLAUDE.md` at top level · `AGENTS.md` at to
 
 **1.3 Working tree status**
 
-`test -d .git && git status --short`; dirty → print a warning but do not stop (nothing is committed by this command; Reconcile.Step 2b has its own clean-tree gate for in-place translation).
+`git status --short` (an error means: no git repository); dirty → note which files, print a warning but do not stop (nothing is committed by this command; Reconcile.Step 2b has its own clean-tree gate for in-place translation).
 
 **1.4 Cross-agent surface question**
 
@@ -107,7 +107,7 @@ Templates:          template_copied=D | section_appended=E | field_appended=F
 Gitignore:          gitignore_appended=G
 CLAUDE/AGENTS:      lang_fixed=H | <OK / U cross-sync warnings (manual fix needed)>
 Smart-merge:        files_merged=M | files_overwritten=N | files_kept=K | files_failed_after_retry=Z
-Snapshot:           <snapshot_dir or "(none — no smart-merge writes this run)">
+Snapshots:          <one line per path in `snapshot_dirs`, or "(none)">
 Remaining drift:    <count; then one line per `remaining_drift` entry: category + detail. Omit the row when empty>
 
 Suggested next steps (only when there are _(TODO)_ appends, manual sync, or smart-merge failures):
@@ -120,8 +120,9 @@ Mapping:
 
 - `write_counts.merged / overwritten / kept / failed` → `M / N / K / Z`.
 - `fix_counts.regenerated / created / deleted / template_copied / section_appended / field_appended / gitignore_appended / claude_agents_lang_fixed` → `A / B / C / D / E / F / G / H`.
-- `write_counts.new_copied` (Reconcile.Step 3 count; usually 0 here, non-zero when the plugin upgrade added template files) is added into `template_copied=D` for display — both mean "new template file landed".
+- `write_counts.new_copied` (non-zero when the plugin upgrade added template files) is added into `template_copied=D` for display — both mean "new template file landed".
 - `U` = number of `claude_agents.unexpected_diffs` entries in `remaining_drift`.
+- A name in `fix_counts.own_replaced` prints as `⚠️ your own skill <name> was replaced by holo's; your files: <fix_counts.snapshot_dir>/.agents/skills/<name>/`.
 - An orphan entry in `remaining_drift` prints as `ℹ️ orphan skill kept (never deleted): <name> at <target_path> (manual cleanup if unwanted)`.
 
 Landing the changes is Step 4's interactive offer; do not print a separate `/commit` reminder here.
@@ -141,11 +142,11 @@ Why the gate sits here: the migration is irreversible LLM semantic work on user-
 
 After Step 3's summary (and Step 3.5's chain, when it ran), offer to land what this run wrote.
 
-**Guard**: run `git status --short`. Empty (every finding skipped, so nothing landed) → nothing to commit: print `Step 4 skipped (reason: no changes to commit)` and end. Non-empty → ask.
+**Guard**: this run wrote, changed or deleted no file (all its counts are 0, and Step 3.5 changed nothing), or `git status --short` is empty → print `Step 4 skipped (reason: no changes to commit)` and end. Otherwise ask, and name this run's files.
 
 Use **<ask tool>** to ask one question — this `/holo:update` run wrote changes; commit them now?
 
-1. **Commit now (Recommended)** — chain into the `/commit` skill: the commit goes through its change-validity and tracking-state safety net (do-not-commit paths, large files, logical splitting) and its own prompts. The user's pick is the gate — hand off directly, do not re-confirm.
+1. **Commit now (Recommended)** — chain into the `/commit` skill for this run's files only; other changes in the tree are not its work. The commit goes through its change-validity and tracking-state safety net (do-not-commit paths, large files, logical splitting) and its own prompts. The user's pick is the gate — hand off directly, do not re-confirm.
 2. **Later, manually** — no commit this run; print one line reminding the user they can run `/commit` (then `/forward` / `/push`) later.
 
 ## Reconcile core
@@ -162,7 +163,7 @@ Shared SOP: `/holo:update` Step 2 and `/holo:init` Step 4 both run it, and neith
 Reconcile(target_root, plugin_root, mode, content_language, other_agents) →
   { write_counts: { merged, overwritten, kept, failed, new_copied, deterministic_fixed },
     fix_counts,
-    snapshot_dir,
+    snapshot_dirs,
     remaining_drift,
     migration_pending,
     translation_log }
@@ -224,7 +225,7 @@ If `mismatch_list` is non-empty, **ask once** via `<ask tool>`:
 - **`No — keep existing language`** (mixed state accepted): skip; the files keep their language. A mismatch alone is not a smart-merge trigger (`${plugin_root}/docs/architecture/smart-merge.md` §Trigger conditions); such a file still surfaces `sentinel_layout_drift` at Step 4 if its sentinel structure drifted independently.
 - **`Show files`** (informational): print the file list with detected language + per-file CJK ratio, then re-ask the Yes/No question.
 
-**Clean-tree gate on the Yes path**: run `git status --short`. Non-empty → stop: "Working tree is dirty. Translation is irreversible without git history rollback. Commit or stash your changes first, then re-run `/holo:update` (or `/holo:init`)." Git is the only safety net for an in-place translation; there is no `--force` escape.
+**Before the first write on the Yes path**: `git status --short` prints files → stop: "Working tree is dirty. Commit or stash (`git stash -u`) your changes first, then re-run `/holo:update` (or `/holo:init`)"; there is no `--force` escape. Otherwise call `take_snapshot(target_root, slug="holo-reconcile-translate", file_paths=<mismatch_list>)` of `${plugin_root}/scripts/holo_update_check.py`, always: git cannot bring back a file it ignores, and there may be no repository.
 
 **en/zh only**: the CJK heuristic is binary. When `content_language` is neither `en` nor `zh`, Step 2b is skipped silently and the mixed state is accepted as on the No path; per-file mismatch then shows at Step 4 as `sentinel_layout_drift` for the maintainer to reconcile by hand.
 
@@ -265,7 +266,7 @@ python3 "${plugin_root}/scripts/holo_update_check.py" --target <target_root> --p
 
 **`<flags>` — identical on all three script invocations of this run** (this `--json`, Step 5b's `--fix --json`, Step 5b's post-fix `--json`):
 
-- `--other-agents <other_agents>`. On `no` the script excludes `AGENTS.md` + the `.agents/skills/` mirror from every check, so `--fix` neither recreates `AGENTS.md` as `missing_template` nor touches a present mirror. Leaving the flag off one invocation would re-flag `AGENTS.md` and contradict the Step 1 inventory.
+- `--other-agents <other_agents>`. On `no` the script excludes `AGENTS.md` + the `.agents/skills/` mirror from every check, so `--fix` neither recreates `AGENTS.md` as `missing_template` nor touches a present mirror. Leaving the flag off one invocation would re-flag `AGENTS.md` and contradict the Step 1 inventory. Write the flags out each time: zsh passes a variable that holds several as one argument.
 - `--baseline-root <tmp_root>/<YYYY-MM-DD>_<HHMMSS>/templates/` — only when Step 2a scheduled on-the-fly template translations this run (`content_language` has no shipped `templates/project-skeleton.<lang>/` variant). The script's baseline-aware categories then compare against the tmp-translated tree instead of the canonical EN fallback. en/zh consumers ship their variant: omit the flag and the script uses its default plugin-tree resolver. A different baseline between invocations produces a spurious "post-fix drift remains" anomaly.
 
 The script prints this JSON structure — the **interface contract**:
@@ -280,7 +281,8 @@ The script prints this JSON structure — the **interface contract**:
     "stale":   [{"name": "...", "source_path": "...", "source_type": "skill|asset", "target_path": "..."}],
     "missing": [/* same as stale; source_type="asset" items mirror non-SKILL.md skill assets */],
     "orphan":  [{"name": "...", "target_path": "..."}],
-    "asset_orphan": [{"name": "...", "target_path": "..."}]
+    "asset_orphan": [{"name": "...", "target_path": "..."}],
+    "own":     ["<name>"]   // stale, but the project's own skill, no holo copy
   },
   "missing_template": [{"rel": "...", "source_path": "...", "target_path": "..."}],
   "missing_section":  [{"rel": "...", "header": "## ...", "source_path": "..."}],
@@ -323,7 +325,7 @@ The script prints this JSON structure — the **interface contract**:
    - `sentinel_layout_drift`, any sub_shape (`missing_sentinel` / `partial_sentinel` / `heading_drift` / `block_content_drift`) — the dispatch is sub_shape-agnostic (`${plugin_root}/docs/architecture/smart-merge.md`).
    - File-body language mismatch is **not** in this bucket: Step 2b handled it, and this step runs on the post-Step-2b state. A mismatched file the user chose not to translate surfaces here only if its sentinel structure also drifted.
 2. **Deterministic-fixable** (→ Step 5b `--fix`):
-   - `agents_sync.stale` / `agents_sync.missing` / `agents_sync.asset_orphan` (`stale` / `missing` include `source_type="asset"` items — non-SKILL.md skill assets; `asset_orphan` = a mirror asset whose plugin source is gone, deleted by `--fix`). `agents_sync.orphan` — a whole skill the plugin no longer ships, or the consumer's own skill under `.agents/skills/` — is **display-only**: `--fix` never deletes it and lists it in `fix_counts.orphan_kept` instead.
+   - `agents_sync.stale` / `agents_sync.missing` / `agents_sync.asset_orphan` (`stale` / `missing` include `source_type="asset"` items — non-SKILL.md skill assets; `asset_orphan` = a mirror asset without a plugin source, deleted by `--fix`). `agents_sync.orphan` — a whole skill the plugin no longer ships, or the consumer's own skill under `.agents/skills/` — is **display-only**: `--fix` never deletes it and lists it in `fix_counts.orphan_kept` instead.
    - `missing_template` (markdown templates that were `NEW` are already copied by Step 3; what remains here is non-markdown templates or gaps only the script's check found — both go through `--fix`'s template copy).
    - `missing_section` (the script reports it only for files without `sentinel_layout_drift`; in a file that goes to smart-merge, the merge restores the section), `missing_field`, `gitignore_missing_lines`.
    - `claude_agents_lang_drift` — always standalone: the axis bullets live in gap territory outside the sentinel block, so the script's field-level `fix_claude_agents_lang_drift` sync handles every case.
@@ -349,7 +351,7 @@ Build `<conflict_files>` = the set of file paths in bucket 1.
   2. Overwrite all with new plugin version — snapshot, then overwrite each file with the resolved new plugin template content.
   3. Keep all existing files (skip merge) — leave each conflict file as-is; sections the new template added stay missing.
   4. Per-file confirmation → Layer 2 ask per file (4 options each: smart-merge / overwrite with new plugin / keep (no merge) / skip current file). When `len(<conflict_files>) > 3` the Layer 2 fan-out emits `ceil(N/4)` `<ask tool>` batches.
-- **Q-fixable** (only when bucket 2 ≠ ∅) — `Auto-fix all` / `Skip all` for the deterministic-fixable findings, with categories + counts shown inline. One question, 2 options.
+- **Q-fixable** (only when bucket 2 ≠ ∅) — `Auto-fix all` / `Skip all` for the deterministic-fixable findings, with categories + counts shown inline. Name each skill in `agents_sync.own` (the project's own; holo's of that name replaces it) and each `asset_orphan` file (deleted); both are copied to a snapshot first.
 
 Send Q-conflict + Q-fixable in **one batched `<ask tool>` call**. Bucket-3 findings are printed inline above the ask block — there is no question for them.
 
@@ -361,10 +363,10 @@ Send Q-conflict + Q-fixable in **one batched `<ask tool>` call**. Bucket-3 findi
   ```bash
   python3 "${plugin_root}/scripts/holo_update_check.py" --target <target_root> --plugin-root <plugin_root> --fix --json <flags>
   ```
-  The script always runs the check first, then applies the fixes. With `--fix --json` it prints the same findings object as Step 4 — the findings as they stood *before* the fix — plus one extra top-level key, `fix_counts`: eight integer counters and `orphan_kept`, a list of `{name, target_path}`. Take `fix_counts` from that key; it is returned verbatim in Step 6.
+  The script checks first, then fixes. It prints the findings object of Step 4 as it stood *before* the fix, plus one top-level key, `fix_counts`, returned verbatim in Step 6.
 
   **Post-fix self-check**: invoke `--json` once more, without `--fix`, with the same `<flags>`. Rule: every bucket-2 category is empty after `--fix` — `agents_sync.stale` / `missing` / `asset_orphan`, `missing_template`, `missing_section`, `missing_field`, `gitignore_missing_lines`, `claude_agents_lang_drift`. Everything else may remain: bucket 1 (`sentinel_layout_drift`, resolved by Step 5a), bucket 3, and `agents_sync.orphan` (kept by design). One tolerated exception: `claude_agents_lang_drift` stays > 0 for a structurally pre-#17 §Language section where both axis bullets are absent — the script skips it, and the user re-runs `/holo:init` or upgrades the section by hand. Any other bucket-2 category still non-empty → record the anomaly in `remaining_drift` and stop the dispatch (a script bug or a permission problem).
-- `Skip all`, or bucket 2 empty → no script invocation; `fix_counts` in the Step 6 return has every counter 0 and `orphan_kept: []`.
+- `Skip all`, or bucket 2 empty → no script invocation; `fix_counts` has every counter 0, empty lists and `snapshot_dir: null`.
 
 Add each `fix_counts.orphan_kept` entry to `remaining_drift` so the caller's final print shows it.
 
@@ -375,7 +377,7 @@ Add each `fix_counts.orphan_kept` entry to `remaining_drift` so the caller's fin
 - Option 3 (Keep all) → no action.
 - Option 4 (Per-file) → Layer 2 ask, then per file: option 1 = smart-merge this file; option 2 = overwrite this file; options 3 / 4 leave it unchanged.
 
-**Snapshot before any disk write**: for Layer 1 options 1 and 2 and Layer 2 options 1 and 2, run `take_snapshot(target_root, slug="holo-reconcile-smart-merge", file_paths=<conflict_files>)` first (Layer 2: the files picked for merge or overwrite); its directory is returned as `snapshot_dir` in Step 6.
+**Snapshot before any disk write**: for Layer 1 options 1 and 2 and Layer 2 options 1 and 2, run `take_snapshot(target_root, slug="holo-reconcile-smart-merge", file_paths=<conflict_files>)` first (Layer 2: the files picked for merge or overwrite).
 
 **Special case — non-target-language consumer file reaches Step 5a**: this arises only when the user picked `No` at Step 2b (the Yes path translated every mismatched file). A consumer file in a non-target language whose sentinel structure also drifted then enters `<conflict_files>`. Agent 1 receives the wrong-language file and, per `${plugin_root}/docs/architecture/smart-merge.md` §Edge cases §Covered vs Preserve translation interaction, translates the extracted preserve fragments on the way to the merged output; Agent 4 reviews each `translation_log` entry. The translation is scoped to the user-content fragments that need it — whole file bodies are never translated here.
 
@@ -398,24 +400,18 @@ Build the structured return value — this block is its single definition; calle
     deterministic_fixed:  <sum of the eight integer counters in fix_counts>
   },
   fix_counts: {                       # the `fix_counts` key of Step 5b's `--fix --json` output, verbatim
-    regenerated: A,                   # .agents/skills/ mirror regen
-    created: B,                       # .agents/skills/ mirror new create
-    deleted: C,                       # .agents/skills/ asset_orphan deletion
-    template_copied: D,               # missing_template auto-fix
-    section_appended: E,              # missing_section auto-fix
-    field_appended: F,                # missing_field auto-fix
-    gitignore_appended: G,            # gitignore_missing_lines auto-fix
-    claude_agents_lang_fixed: H,      # claude_agents_lang_drift auto-fix
-    orphan_kept: [...]                # skill-level orphans detected and left in place: [{name, target_path}]
+    regenerated, created, deleted,    # eight counters; these three: the .agents/skills/ mirror
+    template_copied, section_appended, field_appended, gitignore_appended, claude_agents_lang_fixed,
+    own_replaced: [...],              # names: the project's own skills that holo's replaced
+    snapshot_dir: "<path or null>",   # where --fix copied those and the deleted files
+    orphan_kept: [...]                # skill-level orphans left in place: [{name, target_path}]
   },
-  snapshot_dir: "<path or null>",     # set iff take_snapshot() fired (Step 5a Option 1 / 2 / Layer 2 1 / 2)
-  remaining_drift: [...],             # bucket 3 + user-skipped bucket 1 entries + orphan_kept entries + Step 5b post-fix anomalies
+  snapshot_dirs: [...],               # every take_snapshot() of this run: Step 2b, Step 5b (fix_counts), Step 5a
+  remaining_drift: [...],             # bucket 3 + what the user skipped of buckets 1 and 2 + orphan_kept + Step 5b post-fix anomalies
   migration_pending: false | { count: N },  # set by Step 5c when decisions_fat_format findings exist; consumed by the caller's migration offer (/holo:update Step 3.5, /holo:init Step 7.5)
   translation_log: [...]              # all Step 2 work items (success + failure)
 }
 ```
-
-Return to the caller. Reconcile prints nothing user-facing on return.
 
 ## Constraints
 

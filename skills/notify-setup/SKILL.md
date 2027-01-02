@@ -39,8 +39,8 @@ For **Enable** and **Change the address**, get the recipient address (the ask to
 Run the matching command:
 
 ```
-python3 <notify> configure --enable --to <address>     # Enable
-python3 <notify> configure --to <address>              # Change the address
+python3 <notify> configure --enable --to '<address>'   # Enable
+python3 <notify> configure --to '<address>'            # Change the address
 python3 <notify> configure --disable                   # Disable (keeps the address)
 ```
 
@@ -96,8 +96,9 @@ Close with one line in `conversation_language`: on or off, the recipient, and wh
 
 ## For skills that report events
 
-The calling contract is documented in one place, the script itself: `python3 <notify> --help` (event types, mail shape, config) and `python3 <notify> emit --help` (flags). A caller runs `python3 <notify> emit …` at its event points. `emit` always exits 0, writes no file and prints one `notify:` line:
+The calling contract is documented in one place, the script itself: `python3 <notify> --help` (event types, mail shape, config) and `python3 <notify> emit --help` (flags). A caller runs `python3 <notify> emit …` at its event points, free text in single quotes (in double quotes the shell runs what stands in backticks). `emit` always exits 0, writes no file and prints one `notify:` line:
 
 - `notify: off` — not configured. Skip the remaining emits of the run, silently.
 - `notify: not sent (…)` — configured but unusable (a setting is missing). Relay the line once and skip the remaining emits of the run; the cause does not change mid-run.
 - `notify: send failed (…)` — the attempt failed. Relay the line and keep emitting; the next one may go through.
+- `notify: wrong call (…)` — the arguments do not fit. Correct the call and emit again.

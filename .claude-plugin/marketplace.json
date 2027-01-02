@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "holo",
-      "description": "Disciplined AI-pair-programming workflow for Claude Code: plan-execute-verify cycle, cross-file alignment audits, branch-aware git operations, and a structured task/log ledger.",
+      "description": "AI pair programming for Claude Code with independent multi-model planning, change review and whole-repository audits, unattended todo runs, full and lightweight implementation workflows, branch-aware Git operations and a structured task ledger.",
       "author": {
         "name": "LeanderLXZ",
         "email": "leander.lxz@gmail.com"

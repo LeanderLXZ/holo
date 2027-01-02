@@ -1,6 +1,7 @@
 ---
 name: full-review
-description: Whole-repo alignment audit — scan ai_context / docs / code / schema for drift, gaps, latent bugs; findings sorted by severity, archived. Triggers: full repo review / alignment audit / full-review / run a review pass.
+description: >-
+  Whole-repo alignment audit — scan ai_context / docs / code / schema for drift, gaps, latent bugs; findings sorted by severity, archived. Use for /full-review or an ordinary whole-repo audit. Explicit cross-model audits use /full-review-team.
 ---
 
 > **Language**: per `ai_context/skills_config.md §Language`.
@@ -17,7 +18,7 @@ description: Whole-repo alignment audit — scan ai_context / docs / code / sche
 
 A "spec alignment + implementation risk" review of the entire repository: are docs, `ai_context/`, schema, prompts and implementation aligned, and where is the code wrong or fragile. `$ARGUMENTS`, if present, is this round's focus or extra concerns.
 
-**Boundaries.** Audit only. The one file this skill writes and commits is the review report (Step 3); nothing else is modified, nothing is pushed, no fix is attempted.
+**Boundaries.** Audit only. The one file this skill writes and commits is the review report (Step 3); nothing else is modified, nothing is pushed, no fix is attempted. Use read-only investigation. No tests, jobs, TODO registration or subscription rounds in ordinary mode.
 
 Five steps: **Step 0** config · **Step 1** read the project truth · **Step 2** audit · **Step 3** archive + commit · **Step 4** render in conversation. The archived report is the deliverable — after a context compaction, re-read this file before Step 3 so the file format and commit rules are in view.
 
@@ -37,6 +38,10 @@ This skill uses: `## Source directories` (Code scope), `## Data contract directo
 
 Then print one line in `conversation_language`: `Language axes: conversation_language=<value> · content_language=<value> (source: ai_context/skills_config.md §Language)` — values verbatim; plants the axes in your own output before the audit and any sub-agent reports pile up context.
 
+State that the audit archives one report and whether it will commit
+that file. An explicit invocation of either audit authorizes that local
+commit unless the user declines. Honor any stricter instruction.
+
 ## Step 1: Read the project truth
 
 Read `ai_context/` first — it is the handoff entry point and the claim the rest is measured against — then `docs/requirements.md` and `docs/architecture/`. Leave the change-log directory (`## Activity sources.Change logs.Path`) unread unless a conflict has surfaced and its history has to be traced.
@@ -48,36 +53,27 @@ Read `ai_context/` first — it is the handoff entry point and the claim the res
 1. **Code** — the directories in `## Source directories` (when `(none)` / empty: every subdirectory under the project root except `ai_context/`, `docs/`, `logs/`, `.git/`, `## Data contract directories` and prompts), including scripts.
 2. **Surface** — `ai_context/`, `docs/`, `## Data contract directories`, the prompt-sources path (`## Activity sources.Prompt sources.Path`), `## Example artifact directories`, `README.md`, `.gitignore` (skip `(none)` sections).
 
-**Checklist** — what to look for, in one place:
+Read and apply the [shared Code and Surface checklist](prompts/checklist.md) in full. Both audit modes use this checklist.
 
-*Surface — do the layers that describe the project agree with each other and with the code?*
-
-- `ai_context/` ↔ `docs/` ↔ implementation, and `docs/requirements.md` ↔ `docs/architecture/*`: conflicts, ambiguities, stale descriptions, promises the code does not keep, "doc says A, code does B, sample says C".
-- **Decisions pair**: every `#N` in the `ai_context/decisions.md` index has a matching `#N` in the `docs/decisions.md` archive and vice versa, under the same section (skip when the project has no `docs/decisions.md`); no `decisions.md #N` citation anywhere in the repo points at a number absent from the index.
-- **Data contracts** (schema / proto / OpenAPI / Pydantic / SQL DDL …) cover the core data structures the docs promise; no field-name drift between schema, code and docs.
-- **Prompt templates** do not reference stale fields, old flows or removed files.
-- **Committed samples** under `## Example artifact directories` match the spec, `ai_context/handoff.md §Current State`, README and docs.
-- **`.gitignore` versus reality**: ignored paths that are tracked, local artifacts that are neither ignored nor meant to be committed.
-- **Unsupported "done" claims**: anything stated as done / verified (handoff, README, docs) that the repo state does not back up.
-
-*Code — does it hook up, and is what it does correct?*
-
-- **Wiring**: names, fields, params, return values, gates still coherent across modules and with the docs.
-- **Correctness**: edge cases, null / None, exception paths, concurrency, retry / rollback, error handling that hides bugs; data-loss, security and performance risks in new or long-unreviewed code; uncovered state-machine / gate / invariant branches; gaps in phase / recovery / commit-gate logic.
-- **Core components**: each component named in `## Core component keywords` actually delivers the gating and validation the docs promise — look for "doc claims it will block, code does not block".
-- **Hollow checks**: programmatic validations that are no-ops, empty or missing.
-- **Leftovers**: legacy logic, half-migrated state, dead code.
-
-**How to run it — decide by the work, not by the repo size**:
+**Ordinary reviewer scheduling** (replaced by /full-review-team Step 2 for team audits):
 
 - **Risk.** Areas holding a data contract, an irreversible operation, concurrency, security or cross-module state earn an independent correctness reviewer. A directory of static templates does not; a consistency read settles it.
 - **Independence.** Code and Surface share little context, so they parallelise cleanly, and a sub-agent starts without your assumptions about how the repo "should" work.
 - **Speed.** Sharding Code by directory group pays off only when each shard outweighs the cost of spawning and briefing it.
 - Small repo, or a narrow `$ARGUMENTS` focus → one inline pass over both dimensions, no sub-agents.
 
-Whole-repo coverage holds in every case; only the split changes. Never, because each multiplies cost without adding certainty: **a refuter agent per finding** (verify a finding yourself by reading the lines it cites — do this for every High / Medium a sub-agent returns); **two reviewers with the same questions on the same files**; **a second audit round** to confirm the first (re-checking a stored report later is `/check-review`'s job).
+Keep whole-repo coverage at every scale. Within a branch, give different
+reviewers distinct work. Only team mode repeats the complete brief across
+independent models. No refuter per finding or second audit round. Rechecking
+a stored report later belongs to `/check-review`.
 
-> **Every sub-agent brief ends with**: (a) its dimension, its directory scope and the `$ARGUMENTS` focus; (b) "Reply in `conversation_language`=`<value>`; you are read-only — if you do write a disk artifact, use `content_language`=`<value>`"; (c) the `ai_context/` files it needs — a Code reviewer gets the ones describing its shard, not the whole folder (for the Surface reviewer the folder is the audit scope itself). Every reviewer runs at your own model and effort, Surface included — leave both unset (naming another model also drops your effort level). Only mechanical work, such as a residue scan, takes a small model (`CLAUDE.md` / `AGENTS.md` §Delegation).
+> **Native sub-agent briefs** end with the dimension, directory scope,
+> focus, relevant `ai_context/` files and "Reply in
+> `conversation_language`=`<value>`. Remain read-only. Disk language is
+> `content_language`=`<value>`." Surface covers the whole context folder.
+> Code reviewers read only what their assignment needs. Reviewers inherit
+> their dispatcher's model and effort. Leave both unset. Only mechanical
+> work may go lower per `CLAUDE.md` / `AGENTS.md` §Delegation.
 
 **What a finding must carry**:
 
@@ -86,7 +82,15 @@ Whole-repo coverage holds in every case; only the split changes. Never, because 
 - For a cross-doc conflict: which document should be treated as the truth. For stale `ai_context/`: how it will mislead a future session.
 - Kind kept apart: bug / conflict / risk / architectural hazard — a "future optimisation" is not a bug.
 
-Aim at problems that affect follow-up development or runtime correctness; do not pad the report with low-value opinions. When nothing is wrong, say "no clear problem found" and list the residual risks and the areas not covered.
+**Decide what survives in both audit modes.** What happens if this stays unchanged?
+Check the trigger, contrary evidence and actual impact, even for a lone
+finding. Verify High and Medium claims at the cited lines. Merge symptoms
+by root cause before assigning IDs. Keep distinct remedies separate.
+Assess severity by consequence and likelihood. Discard preferences, speculative
+extensions, cosmetic cleanup and abstractions without a practical benefit.
+State serious uncertainty as a residual risk with the missing evidence.
+No finding quota. A clean report says "no clear problem found" within
+the verified scope and discloses any coverage gaps.
 
 ## Report format
 
@@ -103,7 +107,13 @@ Findings lead; there is no opening summary. Five `##` sections, in this order:
    - `**OQ1** → recommend {adopt <answer> / defer / skip}: {one-sentence reason}`
    - then the suggested landing order, by ID.
 
-   Before choosing a disposition, ask: *Necessary?* (if leaving it only looks untidy → `skip` or `todo`) · *Can it be simpler?* (a three-line change needs no helper, layer, config or flag) · *Outside this review's scope?* (a "related fix" that overflows the goal → `todo`).
+   Prefer the smallest effective correction (`fix`). Reserve `todo` for
+   important, evidenced work impractical now but safe to defer and
+   without an existing matching entry. Explain the impact and reason
+   to wait. Use `skip` when action has no net benefit. Recommendations
+   never register work. Resolve routine technical choices yourself.
+   Keep only material questions the project cannot settle and give
+   a preferred answer with its consequences when justified.
 
 ## Step 3: Archive the report + commit
 
@@ -114,14 +124,17 @@ Write the complete report — the five sections above — to a new file:
 `<## Activity sources.Review reports.Path>/<## Activity sources.Review reports.Filename pattern with {model} and {slug} substituted>` (defaults: `logs/review_reports/` + `{YYYY-MM-DD_HHMMSS}_{model}_{slug}.md`)
 
 - **Timestamp**: run the `## Timezone` command template, or its declared fallback when missing.
-- **`{model}`**: slug of the model that ran this review — lowercase, joined with `-`, no spaces, underscores or vendor prefix (`opus-4-7`, `sonnet-4-6`, `gpt-5`, `codex`; not `claude-opus-4-7`). `/check-review` filters on it.
+- **`{model}`**: slug of the model that ran this review — lowercase, joined with `-`, no spaces, underscores or vendor prefix (e.g. `opus-4-7`, `fable-5-2`, `gpt-5`, `codex`, `gemini-helium-xhigh`). `/check-review` filters on it.
 - **`{slug}`**: short English name for this round's theme (e.g. `post-phase3_audit`).
 - **File header** carries the line `**Review model**: <full model name> (`<model-id>`)`, matching `{model}` in the filename, so reviews by different models can be told apart.
 - One review = one file: never append to or overwrite an earlier report. The directory holds review snapshots only — not change logs, not todo items.
 
-Then **commit this file immediately** — left dirty, it would show up in the next `/go`'s work-location question for no benefit:
+Commit only this report when authorized. Before staging, leave the
+report uncommitted and say why if the user declined, permission is
+absent, Git ignores the file, HEAD is detached or a merge, rebase or
+cherry-pick is underway.
 
-- on the current branch; `git add` only the report file, nothing else that happens to be dirty;
+- On the current branch stage only this file with `git add -- <report> && git diff --cached --name-only` in its own call. Inspect the list. Always use `git commit -m '<message>' -- <report>` so other staged work stays out.
 - message: `log(review_reports): /full-review {slug} ({model})`;
 - no push, no branch switch.
 
@@ -129,4 +142,13 @@ Then **commit this file immediately** — left dirty, it would show up in the ne
 
 > **Language anchor reset**: Step 3 just wrote `content_language` text and sub-agent reports may have come back in English. Before rendering, re-echo verbatim `conversation_language=<value>` · `content_language=<value>` from §Language. Report prose (descriptions, evidence, reasons) → `conversation_language`; the five headings, ID prefixes and file paths stay English.
 
-Print the same five sections in full, then one last line naming the archived file: `Report: <path>`. This is the last output of the run and the user decides from it (`/fix` and `/check-review` both pick the report up from this session or from disk). Do not start fixing.
+Give a concise summary by default. State the verified scope, severity
+counts and what matters most. Group related IDs with their impact and
+suggested order. Include every High, material coverage gap, serious
+residual risk and actual user decision with a recommendation when possible.
+Leave the evidence and minor details in the archive. Omit empty groups.
+A clean audit can be one sentence. Give all five sections in full on request.
+
+End with exactly `Report: <path>` on its own line using the actual archived
+file path. If the file could not be written, report that failure instead.
+Never invent a path or start fixing.
